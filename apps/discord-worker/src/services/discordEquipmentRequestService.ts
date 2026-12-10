@@ -64,7 +64,7 @@ function buildRequestPayload(env: Env, event: EquipmentLoanSyncInternalEvent) {
                 {
                   type: 2,
                   style: 3,
-                  label: 'Approve (14 days)',
+                  label: 'Approve',
                   custom_id: `equipment_loan:approve:${event.loanId}`,
                 },
                 {
@@ -95,6 +95,9 @@ function buildRequestPayload(env: Env, event: EquipmentLoanSyncInternalEvent) {
         description:
           event.notes?.slice(0, 1_000) || 'No request note provided.',
         fields: [
+          ...(event.reviewNote
+            ? [{ name: 'Manager note', value: event.reviewNote.slice(0, 500) }]
+            : []),
           {
             name: 'Borrower',
             value:

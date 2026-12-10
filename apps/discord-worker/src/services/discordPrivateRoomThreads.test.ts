@@ -196,6 +196,29 @@ test('pending PPC equipment requests post a public review card before a private 
   );
 });
 
+test('PPC approval notes appear in private pickup threads', async () => {
+  const requests: RecordedRequest[] = [];
+  installThreadCreationFetchMock(requests, {
+    parentChannelId: EQUIPMENT_REQUESTS_CHANNEL_ID,
+    participantIds: ['borrower', 'equipment-manager'],
+    threadId: 'equipment-thread',
+  });
+  await syncEquipmentLoanChannel(createEnv(), {
+    ...equipmentEvent(),
+    isPpcOwned: true,
+    lender: null,
+    removeManagerDiscordIds: [],
+    reviewNote: 'Bring the camera case.',
+  });
+  const message = requests.find(
+    ({ method, pathname }) =>
+      method === 'POST' &&
+      pathname === '/api/v10/channels/equipment-thread/messages',
+  );
+  assert.match(JSON.stringify(message?.body), /Manager note/);
+  assert.match(JSON.stringify(message?.body), /Bring the camera case/);
+});
+
 test('equipment rooms use the equipment requests channel and add both parties', async () => {
   const requests: RecordedRequest[] = [];
   installThreadCreationFetchMock(requests, {

@@ -29,6 +29,10 @@ import {
 } from './discordPrivateThreadService';
 import { requestWebsiteApi } from './websiteApiService';
 import {
+  createEquipmentReviewModal,
+  isEquipmentReviewButtonCustomId,
+} from './discordEquipmentReviewService';
+import {
   EQUIPMENT_LOAN_REQUESTS_CHANNEL_ID,
   syncEquipmentRequestMessage,
 } from './discordEquipmentRequestService';
@@ -119,6 +123,10 @@ export async function handleEquipmentLoanActionButton(
   const discordId = interaction.member?.user?.id ?? interaction.user?.id;
   if (!parsed || !discordId) {
     return ephemeralResponse('I could not identify this equipment loan.');
+  }
+
+  if (isEquipmentReviewButtonCustomId(interaction.data.custom_id)) {
+    return createEquipmentReviewModal(interaction);
   }
 
   try {
@@ -668,6 +676,15 @@ function buildEquipmentLoanEmbed(
           },
         ]
       : []),
+    ...(event.reviewNote
+      ? [
+          {
+            inline: false,
+            name: 'Manager note',
+            value: event.reviewNote.slice(0, 500),
+          },
+        ]
+      : []),
   ];
 
   return {
@@ -797,6 +814,7 @@ function buildEquipmentLoanDmContent(
     `**Borrower:** ${event.borrower.name}`,
     `**Lender:** ${lenderName}`,
     ...(dueLine ? [dueLine] : []),
+    ...(event.reviewNote ? [`**Manager note:** ${event.reviewNote}`] : []),
   ];
 
   const buildMessage = (title: string, body: string) =>

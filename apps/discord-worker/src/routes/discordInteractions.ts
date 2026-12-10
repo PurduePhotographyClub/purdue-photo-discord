@@ -25,6 +25,10 @@ import {
   isEquipmentTermsButtonCustomId,
 } from '../services/discordEquipmentLoanService';
 import { isFilmRequestReviewModalCustomId } from '../services/discordFilmRequestService';
+import {
+  isEquipmentReviewButtonCustomId,
+  isEquipmentReviewModalCustomId,
+} from '../services/discordEquipmentReviewService';
 import { isJobsAccessButtonCustomId } from '../services/discordJobsAccessService';
 import {
   isMemberReportCorrectionModalCustomId,
@@ -109,6 +113,7 @@ export function shouldDeferDiscordInteraction(interaction: DiscordInteraction) {
     return (
       isStudioModalCustomId(interaction.data.custom_id) ||
       isFilmRequestReviewModalCustomId(interaction.data.custom_id) ||
+      isEquipmentReviewModalCustomId(interaction.data.custom_id) ||
       isMemberReportModalCustomId(interaction.data.custom_id) ||
       isMemberReportCorrectionModalCustomId(interaction.data.custom_id) ||
       isEventCarpoolModalCustomId(interaction.data.custom_id)
@@ -131,7 +136,8 @@ export function shouldDeferDiscordInteraction(interaction: DiscordInteraction) {
     isDarkroomScheduleSessionActionCustomId(customId) ||
     isEquipmentTermsButtonCustomId(customId) ||
     isJobsAccessButtonCustomId(customId) ||
-    isEquipmentLoanActionButtonCustomId(customId) ||
+    (isEquipmentLoanActionButtonCustomId(customId) &&
+      !isEquipmentReviewButtonCustomId(customId)) ||
     isDiscordScamReviewButtonCustomId(customId) ||
     isStudioDirectCancelButtonCustomId(customId) ||
     shouldDeferEventCarpoolButton(customId)

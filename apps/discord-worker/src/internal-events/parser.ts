@@ -981,6 +981,7 @@ function parseEquipmentLoanSyncEvent(
   const reminderKey = readString(payload, 'reminderKey');
   const reminderKind = readNullableString(payload, 'reminderKind');
   const reviewMessageId = readNullableString(payload, 'reviewMessageId');
+  const reviewNote = readNullableString(payload, 'reviewNote');
   const termsSnapshot = readNullableString(payload, 'termsSnapshot');
   const updateChannel = readBoolean(payload, 'updateChannel');
   const borrower = readEquipmentLoanParty(payload, 'borrower');
@@ -1053,6 +1054,11 @@ function parseEquipmentLoanSyncEvent(
       'Equipment loan reminderKey must be at most 128 characters.',
     );
   }
+  if (reviewNote && reviewNote.length > 500) {
+    throw new BadRequestError(
+      'Equipment loan reviewNote must be at most 500 characters.',
+    );
+  }
 
   if (
     reminderKind !== undefined &&
@@ -1082,6 +1088,7 @@ function parseEquipmentLoanSyncEvent(
     ...(reminderKey ? { reminderKey } : {}),
     ...(reminderKind ? { reminderKind } : {}),
     ...(reviewMessageId !== undefined ? { reviewMessageId } : {}),
+    ...(reviewNote !== undefined ? { reviewNote } : {}),
     ...(removeManagerDiscordIds ? { removeManagerDiscordIds } : {}),
     ...(returnedAt !== undefined ? { returnedAt } : {}),
     ...(termsSnapshot !== undefined ? { termsSnapshot } : {}),

@@ -11,6 +11,10 @@ import type {
 } from '../discord/types';
 import { ephemeralResponse } from '../discord/responses';
 import {
+  handleEquipmentReviewModalSubmit,
+  isEquipmentReviewModalCustomId,
+} from '../services/discordEquipmentReviewService';
+import {
   handleFilmRequestReviewModalSubmit,
   isFilmRequestReviewModalCustomId,
 } from '../services/discordFilmRequestService';
@@ -33,6 +37,9 @@ export async function handleModalSubmitInteraction(
   interaction: ModalSubmitInteraction,
   env: Env,
 ): Promise<DiscordInteractionResponse> {
+  if (isEquipmentReviewModalCustomId(interaction.data.custom_id)) {
+    return handleEquipmentReviewModalSubmit(interaction, env);
+  }
   if (isMemberReportModalCustomId(interaction.data.custom_id)) {
     return handleMemberReportModalSubmit(interaction, env);
   }
