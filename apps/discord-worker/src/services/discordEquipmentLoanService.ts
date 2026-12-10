@@ -469,9 +469,11 @@ async function sendEquipmentLoanReminder(
   event: EquipmentLoanSyncInternalEvent,
 ) {
   const content =
-    event.reminderKind === 'overdue'
-      ? `Equipment loan overdue: ${event.equipment.name} was due ${formatPlainDate(event.dueDate)}. Please coordinate return.`
-      : `Equipment loan reminder: ${event.equipment.name} is due ${formatPlainDate(event.dueDate)}.`;
+    event.reminderKind === 'due_today'
+      ? `Equipment loan reminder: DUE TODAY! ${event.equipment.name} is due ${formatPlainDate(event.dueDate)}.`
+      : event.reminderKind === 'overdue'
+        ? `Equipment loan overdue: ${event.equipment.name} was due ${formatPlainDate(event.dueDate)}. Please coordinate return.`
+        : `Equipment loan reminder: ${event.equipment.name} is due ${formatPlainDate(event.dueDate)}.`;
   const reminderRecipients = unique([
     event.borrower.discordId,
     event.lender?.discordId ?? '',

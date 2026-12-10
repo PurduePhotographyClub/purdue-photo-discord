@@ -182,6 +182,18 @@ test('equipment reminder keys survive parsing and reject invalid input', () => {
     parsed.kind === 'equipmentLoan' ? parsed.event.reviewNote : undefined,
     payload.reviewNote,
   );
+  const dueToday = parseInternalEvent({
+    ...payload,
+    reminderKind: 'due_today',
+  });
+  assert.equal(
+    dueToday.kind === 'equipmentLoan' ? dueToday.event.reminderKind : undefined,
+    'due_today',
+  );
+  assert.throws(
+    () => parseInternalEvent({ ...payload, reminderKind: 'every_half_hour' }),
+    /reminderKind/,
+  );
   assert.throws(
     () => parseInternalEvent({ ...payload, reviewNote: 'x'.repeat(501) }),
     /reviewNote/,
@@ -195,6 +207,38 @@ test('equipment reminder keys survive parsing and reject invalid input', () => {
       () => parseInternalEvent({ ...payload, reminderKey }),
       /reminderKey/,
     );
+  }
+});
+
+test('the final equipment reminder says DUE TODAY! in the channel and borrower DM', async () => {
+  const contents: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (
+      init?.method === 'POST' &&
+      url.pathname.endsWith('/users/@me/channels')
+    ) {
+      return Response.json({ id: 'dm-channel-123' });
+    }
+    if (init?.method === 'POST' && url.pathname.endsWith('/messages')) {
+      const body = JSON.parse(String(init.body)) as { content: string };
+      contents.push(body.content);
+      return Response.json({ id: 'reminder-message' });
+    }
+    if (url.pathname.endsWith('/messages')) return Response.json([]);
+    throw new Error(`Unexpected request ${url.pathname}`);
+  };
+  const result = await syncEquipmentLoanChannel(createEnv(), {
+    ...createReminderEvent(),
+    reminderKind: 'due_today',
+  });
+  assert.equal(result.reminderDelivered, true);
+  assert.equal(contents.length, 2);
+  for (const content of contents) {
+    assert.match(content, /DUE TODAY!/);
+    assert.match(content, /Camera/);
+    assert.match(content, /Jul 13, 2026, 8:00 AM/);
+    assert.doesNotMatch(content, /overdue|was due/);
   }
 });
 
