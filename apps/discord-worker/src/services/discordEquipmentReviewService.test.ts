@@ -25,16 +25,8 @@ function button(action = 'approve'): ComponentInteraction {
 }
 
 function modal(
-  action = 'approve',
+  action = 'reject',
   components: unknown[] = [
-    {
-      type: 18,
-      component: {
-        type: 4,
-        custom_id: 'equipment_review_due_date',
-        value: '2026-12-16 18:00',
-      },
-    },
     {
       type: 18,
       component: {
@@ -62,34 +54,25 @@ function apiEnv(fetcher: (request: Request) => Promise<Response>): Env {
   };
 }
 
-test('Approve opens immediately with a required return date and optional note', async () => {
+test('Approve acts directly without opening a popup or sending review inputs', async () => {
   const interaction = button();
-  assert.equal(shouldDeferDiscordInteraction(interaction), false);
-  const response = await handleButtonInteraction(interaction, {});
-  assert.equal(response.type, 9);
-  assert.equal(
-    response.data?.custom_id,
-    'equipment_review_modal:approve:loan-123',
+  assert.equal(shouldDeferDiscordInteraction(interaction), true);
+  let requests = 0;
+  const response = await handleButtonInteraction(
+    interaction,
+    apiEnv(async (request) => {
+      requests += 1;
+      assert.deepEqual(await request.json(), {
+        action: 'approve',
+        discordId: 'manager',
+      });
+      return Response.json({ ok: true, message: 'Request approved.' });
+    }),
   );
-  const payload = JSON.stringify(response.data);
-  assert.match(payload, /Eastern/);
-  assert.match(payload, /YYYY-MM-DD HH:mm/);
-  assert.doesNotMatch(payload, /14 days/);
-  const fields = response.data?.components as Array<{
-    component: { custom_id: string; required: boolean; value?: string };
-  }>;
-  assert.equal(
-    fields.find(
-      ({ component }) => component.custom_id === 'equipment_review_due_date',
-    )?.component.required,
-    true,
-  );
-  assert.equal(
-    fields.find(
-      ({ component }) => component.custom_id === 'equipment_review_note',
-    )?.component.required,
-    false,
-  );
+  assert.equal(requests, 1);
+  assert.equal(response.type, 4);
+  assert.equal(response.data?.custom_id, undefined);
+  assert.equal(response.data?.content, 'Request approved.');
 });
 
 test('Deny opens a note modal without requiring a return date', async () => {
@@ -102,7 +85,7 @@ test('Deny opens a note modal without requiring a return date', async () => {
   assert.equal(shouldDeferDiscordInteraction(button('reject')), false);
 });
 
-test('modal submission routes the chosen local date and note to authenticated API review', async () => {
+test('denial modal submits its note to authenticated API review', async () => {
   const interaction = modal();
   assert.equal(shouldDeferDiscordInteraction(interaction), true);
   let requests = 0;
@@ -119,16 +102,15 @@ test('modal submission routes the chosen local date and note to authenticated AP
         'test-internal-token',
       );
       assert.deepEqual(await request.json(), {
-        action: 'approve',
+        action: 'reject',
         discordId: 'manager',
-        dueDateLocal: '2026-12-16 18:00',
         reviewNote: 'Pick up after the meeting.',
       });
-      return Response.json({ ok: true, message: 'Request approved.' });
+      return Response.json({ ok: true, message: 'Request denied.' });
     }),
   );
   assert.equal(requests, 1);
-  assert.equal(response.data?.content, 'Request approved.');
+  assert.equal(response.data?.content, 'Request denied.');
 });
 
 test('denial submits a note without setting a due date and accepts legacy action rows', async () => {
@@ -158,7 +140,7 @@ test('denial submits a note without setting a due date and accepts legacy action
   assert.equal(response.data?.content, 'Request denied.');
 });
 
-test('review modals reject missing dates and actors before changing loans', async () => {
+test('stale approval modals and missing actors cannot change loans', async () => {
   const env = apiEnv(async () => {
     throw new Error('Unexpected request');
   });
@@ -166,7 +148,7 @@ test('review modals reject missing dates and actors before changing loans', asyn
     modal('approve', []),
     env,
   );
-  assert.match(missingDate.data?.content ?? '', /return date/i);
+  assert.match(missingDate.data?.content ?? '', /equipment request/i);
   const noActor = await handleEquipmentReviewModalSubmit(
     { type: InteractionType.MODAL_SUBMIT, data: modal().data },
     env,
@@ -180,10 +162,13 @@ test('review modal failures and API validation errors produce useful responses',
   const denied = await handleEquipmentReviewModalSubmit(
     modal(),
     apiEnv(async () =>
-      Response.json({ ok: false, message: 'Choose a future date.' }),
+      Response.json({
+        ok: false,
+        message: 'Only equipment managers can deny.',
+      }),
     ),
   );
-  assert.equal(denied.data?.content, 'Choose a future date.');
+  assert.equal(denied.data?.content, 'Only equipment managers can deny.');
   const failed = await handleEquipmentReviewModalSubmit(
     modal(),
     apiEnv(async () => {
@@ -197,6 +182,7 @@ test('malformed review IDs and non-text modal values fail safely', async () => {
   for (const id of [
     'other:approve:loan-123',
     'equipment_loan:return:loan-123',
+    'equipment_loan:approve:loan-123',
     'equipment_loan:approve:',
   ]) {
     assert.equal(isEquipmentReviewButtonCustomId(id), false);
@@ -243,13 +229,10 @@ test('review submissions surface saved-loan Discord sync warnings', async () => 
     modal(),
     apiEnv(async () =>
       Response.json({
-        message: 'Request approved.',
+        message: 'Request denied.',
         discordSyncWarning: 'Discord sync pending.',
       }),
     ),
   );
-  assert.equal(
-    result.data?.content,
-    'Request approved.\nDiscord sync pending.',
-  );
+  assert.equal(result.data?.content, 'Request denied.\nDiscord sync pending.');
 });

@@ -48,8 +48,8 @@ test('pending club equipment requests post a review card with Discord approval c
   assert.equal(bodies[0]?.enforce_nonce, true);
 });
 
-test('equipment review buttons open a modal before calling the loan action API', async () => {
-  for (const action of ['approve', 'reject']) {
+test('equipment denial opens a modal before calling the loan action API', async () => {
+  for (const action of ['reject']) {
     const customId = `equipment_loan:${action}:loan-123`;
     assert.equal(isEquipmentLoanActionButtonCustomId(customId), true);
     const result = await handleEquipmentLoanActionButton(

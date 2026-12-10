@@ -10,7 +10,6 @@ import { createLogger } from '../utils/logger';
 import { requestWebsiteApi } from './websiteApiService';
 
 const MODAL_PREFIX = 'equipment_review_modal:';
-const DUE_DATE_INPUT = 'equipment_review_due_date';
 const NOTE_INPUT = 'equipment_review_note';
 const logger = createLogger('equipment-review');
 
@@ -32,29 +31,20 @@ export function createEquipmentReviewModal(
     type: InteractionResponseType.MODAL,
     data: {
       custom_id: `${MODAL_PREFIX}${review.action}:${review.loanId}`,
-      title:
-        review.action === 'approve'
-          ? 'Approve PPC equipment request'
-          : 'Deny PPC equipment request',
+      title: 'Deny PPC equipment request',
       components: [
-        ...(review.action === 'approve'
-          ? [
-              textInput(
-                DUE_DATE_INPUT,
-                'Return date and time (Eastern)',
-                true,
-                'YYYY-MM-DD HH:mm',
-                16,
-              ),
-            ]
-          : []),
-        textInput(
-          NOTE_INPUT,
-          review.action === 'approve' ? 'Approval note' : 'Denial note',
-          false,
-          'Optional pickup, return, or equipment instructions',
-          500,
-        ),
+        {
+          type: 18,
+          label: 'Denial note',
+          component: {
+            type: 4,
+            custom_id: NOTE_INPUT,
+            style: 2,
+            required: false,
+            max_length: 500,
+            placeholder: 'Optional reason for denying this request',
+          },
+        },
       ],
     },
   };
@@ -71,10 +61,6 @@ export async function handleEquipmentReviewModalSubmit(
       'I could not identify your Discord account or equipment request.',
     );
   const values = readModalValues(interaction);
-  const dueDateLocal = values[DUE_DATE_INPUT] ?? '';
-  if (review.action === 'approve' && !dueDateLocal) {
-    return ephemeralResponse('Choose a return date and time before approving.');
-  }
   try {
     const result = await requestWebsiteApi(
       env,
@@ -84,7 +70,6 @@ export async function handleEquipmentReviewModalSubmit(
           action: review.action,
           discordId,
           reviewNote: values[NOTE_INPUT] ?? '',
-          ...(review.action === 'approve' ? { dueDateLocal } : {}),
         },
         method: 'POST',
       },
@@ -110,30 +95,7 @@ function readReview(customId: string, prefix: string) {
   if (!customId.startsWith(prefix)) return null;
   const [action, ...idParts] = customId.slice(prefix.length).split(':');
   const loanId = idParts.join(':').trim();
-  return (action === 'approve' || action === 'reject') && loanId
-    ? { action, loanId }
-    : null;
-}
-
-function textInput(
-  customId: string,
-  label: string,
-  required: boolean,
-  placeholder: string,
-  maxLength: number,
-) {
-  return {
-    type: 18,
-    label,
-    component: {
-      type: 4,
-      custom_id: customId,
-      style: required ? 1 : 2,
-      required,
-      max_length: maxLength,
-      placeholder,
-    },
-  };
+  return action === 'reject' && loanId ? { action, loanId } : null;
 }
 
 function readModalValues(interaction: ModalSubmitInteraction) {
