@@ -2,13 +2,236 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import type { Env } from '../discord/types';
 import type { EquipmentLoanSyncInternalEvent } from '../internal-events/types';
-import { syncEquipmentLoanChannel } from './discordEquipmentLoanService';
+import { parseInternalEvent } from '../internal-events/parser';
+import {
+  handleEquipmentLoanActionButton,
+  isEquipmentLoanActionButtonCustomId,
+  syncEquipmentLoanChannel,
+} from './discordEquipmentLoanService';
 import { sendDiscordMessage } from './discordMessageService';
+import { syncEquipmentRequestMessage } from './discordEquipmentRequestService';
 
 const originalFetch = globalThis.fetch;
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
+});
+
+test('pending club equipment requests post a review card with Discord approval controls', async () => {
+  const bodies: Array<Record<string, unknown>> = [];
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (init?.method === 'POST' && url.pathname.endsWith('/messages')) {
+      assert.equal(
+        url.pathname,
+        '/api/v10/channels/1517861087947657389/messages',
+      );
+      bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      return Response.json({ id: '444444444444444444' });
+    }
+    if (url.pathname.endsWith('/messages')) return Response.json([]);
+    throw new Error(`Unexpected request ${url.pathname}`);
+  };
+  const event = {
+    ...createLoanEvent(),
+    status: 'pending' as const,
+  };
+  assert.equal(
+    await syncEquipmentRequestMessage(createEnv(), event),
+    '444444444444444444',
+  );
+  const body = JSON.stringify(bodies[0]);
+  assert.match(body, /equipment_loan:approve:loan-123/);
+  assert.match(body, /equipment_loan:reject:loan-123/);
+  assert.match(body, /Camera/);
+  assert.match(body, /Borrower/);
+  assert.equal(bodies[0]?.enforce_nonce, true);
+});
+
+test('equipment review buttons call the authenticated loan action API', async () => {
+  for (const action of ['approve', 'reject']) {
+    const customId = `equipment_loan:${action}:loan-123`;
+    assert.equal(isEquipmentLoanActionButtonCustomId(customId), true);
+    const result = await handleEquipmentLoanActionButton(
+      {
+        data: { custom_id: customId },
+        member: { user: { id: '222222222222222222' } },
+      } as Parameters<typeof handleEquipmentLoanActionButton>[0],
+      {
+        ...createEnv(),
+        INTERNAL_TOKEN: 'test-internal-token',
+        API_WORKER: {
+          async fetch(request: Request) {
+            assert.equal(
+              new URL(request.url).pathname,
+              '/api/v1/loans/loan-123/action-by-discord',
+            );
+            assert.equal(
+              request.headers.get('x-internal-token'),
+              'test-internal-token',
+            );
+            assert.deepEqual(await request.json(), {
+              action,
+              discordId: '222222222222222222',
+            });
+            return Response.json({ ok: true, message: 'Request reviewed.' });
+          },
+        } as Fetcher,
+      },
+    );
+    assert.equal(result.data?.content, 'Request reviewed.');
+  }
+});
+
+test('equipment review cards update in place and remove approval controls after resolution', async () => {
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    assert.equal(init?.method, 'PATCH');
+    assert.equal(
+      url.pathname,
+      '/api/v10/channels/1517861087947657389/messages/444444444444444444',
+    );
+    const body = String(init.body);
+    assert.doesNotMatch(body, /equipment_loan:(approve|reject):/);
+    return Response.json({ id: '444444444444444444' });
+  };
+  for (const status of ['approved', 'rejected', 'returned'] as const) {
+    assert.equal(
+      await syncEquipmentRequestMessage(createEnv(), {
+        ...createLoanEvent(),
+        reviewMessageId: '444444444444444444',
+        status,
+      }),
+      '444444444444444444',
+    );
+  }
+});
+
+test('equipment review cards replace missing messages but preserve other Discord errors', async () => {
+  let missing = true;
+  let posts = 0;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (init?.method === 'PATCH') {
+      return Response.json(
+        { message: 'error' },
+        { status: missing ? 404 : 403 },
+      );
+    }
+    if (init?.method === 'POST') {
+      posts += 1;
+      return Response.json({ id: '555555555555555555' });
+    }
+    if (url.pathname.endsWith('/messages')) return Response.json([]);
+    throw new Error(`Unexpected request ${url.pathname}`);
+  };
+  const event = {
+    ...createLoanEvent(),
+    reviewMessageId: '444444444444444444',
+    status: 'pending' as const,
+  };
+  assert.equal(
+    await syncEquipmentRequestMessage(createEnv(), event),
+    '555555555555555555',
+  );
+  missing = false;
+  await assert.rejects(syncEquipmentRequestMessage(createEnv(), event));
+  assert.equal(posts, 1);
+});
+
+test('personal gear and reminders do not post club review cards', async () => {
+  globalThis.fetch = async () => {
+    throw new Error('Unexpected Discord request');
+  };
+  assert.equal(
+    await syncEquipmentRequestMessage(createEnv(), createReminderEvent()),
+    null,
+  );
+  assert.equal(
+    await syncEquipmentRequestMessage(createEnv(), {
+      ...createLoanEvent(),
+      status: 'pending',
+      isPpcOwned: false,
+    }),
+    null,
+  );
+  assert.equal(
+    await syncEquipmentRequestMessage(createEnv(), createLoanEvent()),
+    null,
+  );
+});
+
+test('equipment reminder keys survive parsing and reject invalid input', () => {
+  const payload = {
+    ...createReminderEvent(),
+    borrower: {
+      discordId: '111111111111111111',
+      name: 'Borrower',
+      userId: 'borrower',
+    },
+    channelId: null,
+    messageId: null,
+    reminderKey: '2026-12-10T12:00:00.000Z',
+    reviewMessageId: '444444444444444444',
+  };
+  const parsed = parseInternalEvent(payload);
+  assert.equal(parsed.kind, 'equipmentLoan');
+  assert.equal(
+    parsed.kind === 'equipmentLoan' ? parsed.event.reminderKey : undefined,
+    payload.reminderKey,
+  );
+  assert.equal(
+    parsed.kind === 'equipmentLoan' ? parsed.event.reviewMessageId : undefined,
+    payload.reviewMessageId,
+  );
+  assert.throws(
+    () => parseInternalEvent({ ...payload, reviewMessageId: 'wrong' }),
+    /reviewMessageId/,
+  );
+  for (const reminderKey of [123, 'x'.repeat(129)]) {
+    assert.throws(
+      () => parseInternalEvent({ ...payload, reminderKey }),
+      /reminderKey/,
+    );
+  }
+});
+
+test('daily equipment reminders reuse retry nonces and change them after delivery', async () => {
+  const nonces: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? 'GET';
+    if (method === 'POST' && url.pathname.endsWith('/users/@me/channels')) {
+      return Response.json({ id: 'dm-channel-123' });
+    }
+    if (method === 'GET' && url.pathname.endsWith('/messages')) {
+      return Response.json([]);
+    }
+    if (method === 'POST' && url.pathname.endsWith('/messages')) {
+      const body = JSON.parse(String(init?.body)) as { nonce: string };
+      nonces.push(body.nonce);
+      return Response.json({ id: 'reminder-message' });
+    }
+    throw new Error(`Unexpected Discord API call: ${method} ${url.pathname}`);
+  };
+  const event = { ...createReminderEvent(), reminderKey: 'first-reminder' };
+  await syncEquipmentLoanChannel(createEnv(), event);
+  await syncEquipmentLoanChannel(createEnv(), event);
+  await syncEquipmentLoanChannel(createEnv(), {
+    ...event,
+    reminderKind: 'overdue',
+  });
+  await syncEquipmentLoanChannel(createEnv(), {
+    ...event,
+    reminderKey: 'next-reminder',
+  });
+
+  assert.equal(nonces.length, 8);
+  assert.deepEqual(nonces.slice(0, 2), nonces.slice(2, 4));
+  assert.deepEqual(nonces.slice(0, 2), nonces.slice(4, 6));
+  assert.notEqual(nonces[0], nonces[1]);
+  assert.notEqual(nonces[0], nonces[6]);
+  assert.notEqual(nonces[1], nonces[7]);
 });
 
 test('equipment reminder sync reports failure when every delivery fails', async () => {
@@ -312,6 +535,10 @@ function createEnv(): Env {
 }
 
 function createReminderEvent(): EquipmentLoanSyncInternalEvent {
+  return { ...createLoanEvent(), reminderKind: 'due_soon' };
+}
+
+function createLoanEvent(): EquipmentLoanSyncInternalEvent {
   return {
     borrower: {
       discordId: 'borrower-123',
@@ -332,7 +559,6 @@ function createReminderEvent(): EquipmentLoanSyncInternalEvent {
     loanId: 'loan-123',
     messageId: 'message-123',
     notes: null,
-    reminderKind: 'due_soon',
     requestedAt: '2026-07-01T12:00:00.000Z',
     approvedAt: '2026-07-02T12:00:00.000Z',
     returnedAt: null,

@@ -234,7 +234,9 @@ export interface EquipmentLoanSyncInternalEvent {
   managerDiscordIds?: string[];
   messageId?: string | null;
   notes?: string | null;
+  reminderKey?: string;
   reminderKind?: 'due_soon' | 'overdue';
+  reviewMessageId?: string | null;
   removeManagerDiscordIds?: string[];
   requestedAt: string;
   returnedAt?: string | null;

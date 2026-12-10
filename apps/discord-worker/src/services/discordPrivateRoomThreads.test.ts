@@ -139,6 +139,63 @@ test('darkroom rooms reconcile participant additions and removals through thread
   assertNoPermissionOverwriteRequests(requests);
 });
 
+test('pending PPC equipment requests post a public review card before a private thread exists', async () => {
+  const requests: RecordedRequest[] = [];
+  installThreadCreationFetchMock(requests, {
+    parentChannelId: EQUIPMENT_REQUESTS_CHANNEL_ID,
+    participantIds: ['borrower', 'equipment-manager'],
+    threadId: 'equipment-thread',
+  });
+  const threadFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (
+      url.pathname ===
+      `/api/v10/channels/${EQUIPMENT_REQUESTS_CHANNEL_ID}/messages`
+    ) {
+      requests.push({
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+        method: init?.method ?? 'GET',
+        pathname: url.pathname,
+      });
+      return init?.method === 'POST'
+        ? Response.json({ id: '444444444444444444' })
+        : Response.json([]);
+    }
+    return threadFetch(input, init);
+  };
+  const result = await syncEquipmentLoanChannel(
+    createEnv([{ status: 'pending', syncRevision: 1 }]),
+    {
+      ...equipmentEvent(),
+      isPpcOwned: true,
+      lender: null,
+      status: 'pending',
+    },
+  );
+  assert.deepEqual(result, {
+    channelId: null,
+    messageId: null,
+    reviewMessageId: '444444444444444444',
+  });
+  assert.equal(
+    requests.filter(
+      ({ method, pathname }) =>
+        method === 'POST' && pathname.endsWith('/threads'),
+    ).length,
+    0,
+  );
+  assert.equal(
+    requests.filter(
+      ({ method, pathname }) =>
+        method === 'POST' &&
+        pathname ===
+          `/api/v10/channels/${EQUIPMENT_REQUESTS_CHANNEL_ID}/messages`,
+    ).length,
+    1,
+  );
+});
+
 test('equipment rooms use the equipment requests channel and add both parties', async () => {
   const requests: RecordedRequest[] = [];
   installThreadCreationFetchMock(requests, {

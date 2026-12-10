@@ -28,10 +28,13 @@ import {
   type ManagedPrivateThreadSpec,
 } from './discordPrivateThreadService';
 import { requestWebsiteApi } from './websiteApiService';
+import {
+  EQUIPMENT_LOAN_REQUESTS_CHANNEL_ID,
+  syncEquipmentRequestMessage,
+} from './discordEquipmentRequestService';
 
 const EQUIPMENT_LOAN_CATEGORY_ID = '1512504813005574164';
 const EQUIPMENT_LOAN_ARCHIVE_CATEGORY_ID = '1512863825735585943';
-const EQUIPMENT_LOAN_REQUESTS_CHANNEL_ID = '1517861087947657389';
 const EQUIPMENT_TERMS_CHANNEL_ID = '1512505024792760421';
 const ACTION_ROW = 1;
 const BUTTON = 2;
@@ -202,6 +205,7 @@ export async function syncEquipmentLoanChannel(
   }
 
   await assertEquipmentLoanSyncEventCurrent(env, syncEvent);
+  const reviewMessageId = await syncEquipmentRequestMessage(env, syncEvent);
 
   if (!shouldCreateLoanChannel(syncEvent)) {
     await notifyEquipmentLoanParticipants(env, syncEvent);
@@ -212,6 +216,7 @@ export async function syncEquipmentLoanChannel(
     return {
       channelId: null,
       messageId: null,
+      ...(reviewMessageId ? { reviewMessageId } : {}),
     };
   }
 
@@ -256,6 +261,7 @@ export async function syncEquipmentLoanChannel(
     return {
       channelId: thread.id,
       messageId: readMessageId(messageResult) ?? syncEvent.messageId ?? null,
+      ...(reviewMessageId ? { reviewMessageId } : {}),
     };
   } catch (error) {
     if (didCreateThread) {
@@ -510,7 +516,7 @@ function createEquipmentReminderNonce(
   event: EquipmentLoanSyncInternalEvent,
   destination: string,
 ) {
-  const value = `${event.loanId}:${event.reminderKind}:${destination}`;
+  const value = `${event.loanId}:${event.reminderKey ?? event.reminderKind}:${destination}`;
   let first = 0x811c9dc5;
   let second = 0x9e3779b9;
   for (const character of value) {
@@ -715,7 +721,13 @@ function parseEquipmentLoanActionCustomId(customId: string) {
     .slice(EQUIPMENT_LOAN_ACTION_CUSTOM_ID_PREFIX.length)
     .split(':');
   const loanId = loanIdParts.join(':').trim();
-  if ((action !== 'return' && action !== 'confirm_return') || !loanId) {
+  if (
+    (action !== 'approve' &&
+      action !== 'reject' &&
+      action !== 'return' &&
+      action !== 'confirm_return') ||
+    !loanId
+  ) {
     return null;
   }
 

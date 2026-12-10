@@ -978,7 +978,9 @@ function parseEquipmentLoanSyncEvent(
   const channelId = readNullableString(payload, 'channelId');
   const messageId = readNullableString(payload, 'messageId');
   const notes = readNullableString(payload, 'notes');
+  const reminderKey = readString(payload, 'reminderKey');
   const reminderKind = readNullableString(payload, 'reminderKind');
+  const reviewMessageId = readNullableString(payload, 'reviewMessageId');
   const termsSnapshot = readNullableString(payload, 'termsSnapshot');
   const updateChannel = readBoolean(payload, 'updateChannel');
   const borrower = readEquipmentLoanParty(payload, 'borrower');
@@ -1041,6 +1043,16 @@ function parseEquipmentLoanSyncEvent(
 
   assertOptionalDiscordSnowflake(channelId, 'Equipment loan channelId');
   assertOptionalDiscordSnowflake(messageId, 'Equipment loan messageId');
+  assertOptionalDiscordSnowflake(
+    reviewMessageId,
+    'Equipment loan reviewMessageId',
+  );
+
+  if (reminderKey && reminderKey.length > 128) {
+    throw new BadRequestError(
+      'Equipment loan reminderKey must be at most 128 characters.',
+    );
+  }
 
   if (
     reminderKind !== undefined &&
@@ -1067,7 +1079,9 @@ function parseEquipmentLoanSyncEvent(
     ...(managerDiscordIds ? { managerDiscordIds } : {}),
     ...(messageId !== undefined ? { messageId } : {}),
     ...(notes !== undefined ? { notes } : {}),
+    ...(reminderKey ? { reminderKey } : {}),
     ...(reminderKind ? { reminderKind } : {}),
+    ...(reviewMessageId !== undefined ? { reviewMessageId } : {}),
     ...(removeManagerDiscordIds ? { removeManagerDiscordIds } : {}),
     ...(returnedAt !== undefined ? { returnedAt } : {}),
     ...(termsSnapshot !== undefined ? { termsSnapshot } : {}),
