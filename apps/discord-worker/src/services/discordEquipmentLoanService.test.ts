@@ -48,7 +48,7 @@ test('pending club equipment requests post a review card with Discord approval c
   assert.equal(bodies[0]?.enforce_nonce, true);
 });
 
-test('equipment review buttons call the authenticated loan action API', async () => {
+test('equipment review buttons open a modal before calling the loan action API', async () => {
   for (const action of ['approve', 'reject']) {
     const customId = `equipment_loan:${action}:loan-123`;
     assert.equal(isEquipmentLoanActionButtonCustomId(customId), true);
@@ -61,25 +61,17 @@ test('equipment review buttons call the authenticated loan action API', async ()
         ...createEnv(),
         INTERNAL_TOKEN: 'test-internal-token',
         API_WORKER: {
-          async fetch(request: Request) {
-            assert.equal(
-              new URL(request.url).pathname,
-              '/api/v1/loans/loan-123/action-by-discord',
-            );
-            assert.equal(
-              request.headers.get('x-internal-token'),
-              'test-internal-token',
-            );
-            assert.deepEqual(await request.json(), {
-              action,
-              discordId: '222222222222222222',
-            });
-            return Response.json({ ok: true, message: 'Request reviewed.' });
+          async fetch(_request: Request): Promise<Response> {
+            throw new Error('Opening a review modal must not change a loan.');
           },
         } as Fetcher,
       },
     );
-    assert.equal(result.data?.content, 'Request reviewed.');
+    assert.equal(result.type, 9);
+    assert.equal(
+      result.data?.custom_id,
+      `equipment_review_modal:${action}:loan-123`,
+    );
   }
 });
 
@@ -128,6 +120,7 @@ test('equipment review cards replace missing messages but preserve other Discord
   const event = {
     ...createLoanEvent(),
     reviewMessageId: '444444444444444444',
+    reviewNote: 'Bring the camera case.',
     status: 'pending' as const,
   };
   assert.equal(
@@ -172,6 +165,7 @@ test('equipment reminder keys survive parsing and reject invalid input', () => {
     channelId: null,
     messageId: null,
     reminderKey: '2026-12-10T12:00:00.000Z',
+    reviewNote: 'Bring the camera case.',
     reviewMessageId: '444444444444444444',
   };
   const parsed = parseInternalEvent(payload);
@@ -183,6 +177,14 @@ test('equipment reminder keys survive parsing and reject invalid input', () => {
   assert.equal(
     parsed.kind === 'equipmentLoan' ? parsed.event.reviewMessageId : undefined,
     payload.reviewMessageId,
+  );
+  assert.equal(
+    parsed.kind === 'equipmentLoan' ? parsed.event.reviewNote : undefined,
+    payload.reviewNote,
+  );
+  assert.throws(
+    () => parseInternalEvent({ ...payload, reviewNote: 'x'.repeat(501) }),
+    /reviewNote/,
   );
   assert.throws(
     () => parseInternalEvent({ ...payload, reviewMessageId: 'wrong' }),
