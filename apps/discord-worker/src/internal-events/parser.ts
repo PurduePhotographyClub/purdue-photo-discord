@@ -1064,6 +1064,7 @@ function parseEquipmentLoanSyncEvent(
     reminderKind !== undefined &&
     reminderKind !== null &&
     reminderKind !== 'due_soon' &&
+    reminderKind !== 'due_today' &&
     reminderKind !== 'overdue'
   ) {
     throw new BadRequestError('Equipment loan reminderKind is invalid.');
