@@ -286,8 +286,7 @@ async function handleEquipmentLoanEvent(
   const result = await syncEquipmentLoanChannel(env, event);
 
   return {
-    channelId: result.channelId,
-    messageId: result.messageId,
+    ...result,
     ok: true,
     type: event.type,
   };

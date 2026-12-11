@@ -3,6 +3,7 @@ import { afterEach, test } from 'node:test';
 import type { Env } from '../discord/types';
 import type { EquipmentLoanSyncInternalEvent } from '../internal-events/types';
 import { parseInternalEvent } from '../internal-events/parser';
+import { handleInternalEventsRoute } from '../routes/internalEvents';
 import {
   handleEquipmentLoanActionButton,
   isEquipmentLoanActionButtonCustomId,
@@ -241,6 +242,72 @@ test('the final equipment reminder says DUE TODAY! in the channel and borrower D
     assert.doesNotMatch(content, /overdue|was due/);
   }
 });
+
+for (const scenario of [
+  { kind: 'due_soon', channelStatus: 200, dmStatus: 200 },
+  { kind: 'due_today', channelStatus: 200, dmStatus: 200 },
+  { kind: 'overdue', channelStatus: 200, dmStatus: 200 },
+  { kind: 'due_today', channelStatus: 200, dmStatus: 403 },
+  { kind: 'due_today', channelStatus: 404, dmStatus: 200 },
+  { kind: 'due_today', channelStatus: 404, dmStatus: 403 },
+] as const) {
+  test(`equipment reminder ingress preserves delivery state for ${scenario.kind}, channel ${scenario.channelStatus}, DM ${scenario.dmStatus}`, async () => {
+    let messageAttempts = 0;
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (
+        init?.method === 'POST' &&
+        url.pathname.endsWith('/users/@me/channels')
+      ) {
+        return Response.json({ id: 'dm-channel-123' });
+      }
+      if (init?.method === 'POST' && url.pathname.endsWith('/messages')) {
+        messageAttempts += 1;
+        const status = url.pathname.includes('/dm-channel-123/')
+          ? scenario.dmStatus
+          : scenario.channelStatus;
+        return Response.json(
+          status === 200
+            ? { id: 'reminder-message' }
+            : { message: 'Unavailable' },
+          { status },
+        );
+      }
+      if (url.pathname.endsWith('/messages')) return Response.json([]);
+      throw new Error(`Unexpected request ${url.pathname}`);
+    };
+    const event: EquipmentLoanSyncInternalEvent = {
+      ...createReminderEvent(),
+      borrower: {
+        discordId: '111111111111111111',
+        name: 'Borrower',
+        userId: 'user-123',
+      },
+      channelId: '222222222222222222',
+      messageId: '333333333333333333',
+      reminderKind: scenario.kind,
+    };
+    const response = await handleInternalEventsRoute(
+      await createSignedEquipmentRequest(event),
+      {
+        ...createEnv(),
+        ENVIRONMENT: 'local',
+        WORKER_SECRET: 'test-worker-secret',
+      },
+    );
+    assert.equal(response.status, 200);
+    assert.equal(messageAttempts, 2);
+    assert.deepEqual(await response.json(), {
+      channelId: scenario.channelStatus === 404 ? null : event.channelId,
+      messageId: scenario.channelStatus === 404 ? null : event.messageId,
+      reminderDelivered:
+        scenario.channelStatus === 200 || scenario.dmStatus === 200,
+      staleChannel: scenario.channelStatus === 404,
+      ok: true,
+      type: event.type,
+    });
+  });
+}
 
 test('daily equipment reminders reuse retry nonces and change them after delivery', async () => {
   const nonces: string[] = [];
@@ -578,6 +645,40 @@ function createEnv(): Env {
     DISCORD_GUILD_ID: 'guild-123',
     DISCORD_APPLICATION_ID: 'application-123',
   };
+}
+
+async function createSignedEquipmentRequest(
+  event: EquipmentLoanSyncInternalEvent,
+) {
+  const body = JSON.stringify(event);
+  const nonce = crypto.randomUUID();
+  const timestamp = String(Date.now());
+  const path = '/internal/events';
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode('test-worker-secret'),
+    { hash: 'SHA-256', name: 'HMAC' },
+    false,
+    ['sign'],
+  );
+  const signature = await crypto.subtle.sign(
+    'HMAC',
+    key,
+    new TextEncoder().encode(['POST', path, timestamp, nonce, body].join('\n')),
+  );
+  const signatureHex = [...new Uint8Array(signature)]
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('');
+  return new Request(`https://discord.internal${path}`, {
+    method: 'POST',
+    body,
+    headers: {
+      'content-type': 'application/json',
+      'x-pccbot-nonce': nonce,
+      'x-pccbot-timestamp': timestamp,
+      'x-pccbot-signature': `sha256=${signatureHex}`,
+    },
+  });
 }
 
 function createReminderEvent(): EquipmentLoanSyncInternalEvent {
