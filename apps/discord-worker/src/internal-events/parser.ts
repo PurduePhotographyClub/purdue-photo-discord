@@ -1226,6 +1226,21 @@ function parseMemberRolesEvent(
 
   const tier = readNullableString(payload, 'tier');
   const nickname = readString(payload, 'nickname');
+  const membershipExpired = readBoolean(payload, 'membershipExpired') ?? false;
+  const preserveExpiredMarker = readBoolean(payload, 'preserveExpiredMarker');
+  const expiredTier = payload.expiredTier;
+  if (expiredTier !== undefined) {
+    if (expiredTier !== 'member' && expiredTier !== 'facilities') {
+      throw new BadRequestError(
+        'Expired membership tier must be member or facilities.',
+      );
+    }
+    if (!membershipExpired) {
+      throw new BadRequestError(
+        'Expired membership tier requires an expired membership.',
+      );
+    }
+  }
   if (
     tier !== undefined &&
     tier !== null &&
@@ -1237,8 +1252,10 @@ function parseMemberRolesEvent(
 
   return {
     discordId,
-    membershipExpired: readBoolean(payload, 'membershipExpired') ?? false,
+    ...(expiredTier !== undefined ? { expiredTier } : {}),
+    membershipExpired,
     ...(nickname ? { nickname } : {}),
+    ...(preserveExpiredMarker !== undefined ? { preserveExpiredMarker } : {}),
     roleConfiguration: readDiscordMembershipRoleConfiguration(payload),
     ...(tier !== undefined ? { tier } : {}),
     type,

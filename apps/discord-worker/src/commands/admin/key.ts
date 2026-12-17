@@ -14,8 +14,10 @@ import { getExecutiveRoleError } from './permissions';
 const STRING_OPTION = 3;
 
 interface GenerateKeyResponse {
+  expiresAt?: string;
   id: string;
   key: string;
+  semesterId?: string;
 }
 
 type MembershipTier = 'facilities' | 'member';
@@ -36,9 +38,15 @@ export const keyCommand: DiscordCommand = {
         type: STRING_OPTION,
       },
       {
-        description: 'Expiration date, like 2026-08-15.',
+        description: 'Semester ID, like spring-2027.',
+        name: 'semester',
+        required: false,
+        type: STRING_OPTION,
+      },
+      {
+        description: 'Optional expiration date, like 2027-05-15.',
         name: 'expires_at',
-        required: true,
+        required: false,
         type: STRING_OPTION,
       },
     ],
@@ -50,22 +58,21 @@ export const keyCommand: DiscordCommand = {
       return ephemeralResponse(permissionError);
     }
 
-    const tier = getTierOption(interaction.data.options ?? []);
-    const expiresAt = getStringOption(
-      interaction.data.options ?? [],
-      'expires_at',
-    );
+    const options = interaction.data.options ?? [];
+    const tier = getTierOption(options);
+    const expiresAt = getStringOption(options, 'expires_at');
+    const semesterId = getStringOption(options, 'semester');
     const discordId = getInteractionUserId(interaction);
 
     if (!tier) {
       return ephemeralResponse('Choose a valid tier: member or facilities.');
     }
 
-    if (
-      !expiresAt ||
-      Number.isNaN(Date.parse(normalizeExpiration(expiresAt)))
-    ) {
-      return ephemeralResponse('Use a valid expiration date, like 2026-08-15.');
+    if (!semesterId && !expiresAt) {
+      return ephemeralResponse('Enter a semester ID or an expiration date.');
+    }
+    if (expiresAt && Number.isNaN(Date.parse(normalizeExpiration(expiresAt)))) {
+      return ephemeralResponse('Use a valid expiration date, like 2027-05-15.');
     }
 
     if (!discordId) {
@@ -76,7 +83,8 @@ export const keyCommand: DiscordCommand = {
       const response = await requestWebsiteApi(env, '/keys/generate', {
         body: {
           discordId,
-          expiresAt,
+          ...(expiresAt ? { expiresAt } : {}),
+          ...(semesterId ? { semesterId } : {}),
           tier,
         },
         method: 'POST',
@@ -91,8 +99,9 @@ export const keyCommand: DiscordCommand = {
 
       return ephemeralResponse(
         createGeneratedKeyEmbed({
-          expiresAt,
+          expiresAt: key.expiresAt ?? expiresAt ?? 'Unavailable',
           key: key.key,
+          semesterId: key.semesterId,
           tier,
         }),
       );
@@ -116,7 +125,7 @@ function getStringOption(
   name: string,
 ): string | undefined {
   const value = options.find((option) => option.name === name)?.value;
-  return typeof value === 'string' ? value : undefined;
+  return typeof value === 'string' ? value.trim() || undefined : undefined;
 }
 
 function getInteractionUserId(interaction: {
@@ -142,8 +151,15 @@ function readGeneratedKey(value: unknown): GenerateKeyResponse | undefined {
 
   const id = value.id;
   const key = value.key;
+  const expiresAt = 'expiresAt' in value ? value.expiresAt : undefined;
+  const semesterId = 'semesterId' in value ? value.semesterId : undefined;
   return typeof id === 'string' && typeof key === 'string'
-    ? { id, key }
+    ? {
+        id,
+        key,
+        ...(typeof expiresAt === 'string' ? { expiresAt } : {}),
+        ...(typeof semesterId === 'string' ? { semesterId } : {}),
+      }
     : undefined;
 }
 
@@ -154,6 +170,7 @@ function formatTier(tier: MembershipTier) {
 function createGeneratedKeyEmbed(input: {
   expiresAt: string;
   key: string;
+  semesterId?: string | undefined;
   tier: MembershipTier;
 }): DiscordMessagePayload {
   return {
@@ -171,6 +188,9 @@ function createGeneratedKeyEmbed(input: {
             name: 'Tier',
             value: formatTier(input.tier),
           },
+          ...(input.semesterId
+            ? [{ inline: true, name: 'Semester', value: input.semesterId }]
+            : []),
           {
             inline: true,
             name: 'Expires',

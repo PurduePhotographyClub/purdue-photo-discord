@@ -4,7 +4,7 @@
  * Routes use these to keep response headers, exposed errors, and request parsing
  * consistent across Discord, health, and internal endpoints.
  */
-import { BadRequestError, isAppError } from './errors';
+import { BadRequestError, DiscordApiError, isAppError } from './errors';
 
 const JSON_CONTENT_TYPE = 'application/json;charset=UTF-8';
 const API_VERSION = '1';
@@ -30,6 +30,10 @@ export function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
 
 export function errorJsonResponse(error: unknown): Response {
   if (isAppError(error)) {
+    const retryAfterMs =
+      error instanceof DiscordApiError && error.status === 429
+        ? error.retryAfterMs
+        : undefined;
     // Only errors marked as expose=true can send their message to callers; all
     // other failures use a generic response but keep their specific status/code.
     return jsonResponse(
@@ -38,9 +42,19 @@ export function errorJsonResponse(error: unknown): Response {
         error: {
           code: error.code,
           message: error.expose ? error.message : 'Internal server error',
+          ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
         },
       },
-      { status: error.status },
+      {
+        status: error.status,
+        ...(retryAfterMs !== undefined
+          ? {
+              headers: {
+                'Retry-After': String(Math.ceil(retryAfterMs / 1000)),
+              },
+            }
+          : {}),
+      },
     );
   }
 

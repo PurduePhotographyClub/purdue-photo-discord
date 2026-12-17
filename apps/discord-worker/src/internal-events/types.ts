@@ -298,8 +298,10 @@ export interface MemberReportProjection {
 
 export interface DiscordMemberRolesSyncInternalEvent {
   discordId: string;
+  expiredTier?: 'facilities' | 'member';
   membershipExpired?: boolean;
   nickname?: string;
+  preserveExpiredMarker?: boolean;
   roleConfiguration: DiscordMembershipRoleConfiguration;
   tier?: 'facilities' | 'member' | null;
   type: 'website.discord.member_roles.sync';

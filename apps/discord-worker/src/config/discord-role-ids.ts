@@ -17,6 +17,10 @@ export const DISCORD_ROLE_IDS = {
   jobsAccess: '1523461630522953928',
   legacyMembershipTierIds: ['1512510317740036216'],
   membershipExpired: '1512510317740036216',
+  membershipExpiredTiers: {
+    facilities: '1460052180982829118',
+    member: '1460053171358535803',
+  },
   serverUnverified: '1503180707550199920',
   serverVerified: '1503180707550199920',
   membershipTiers: {

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { InteractionType } from 'discord-interactions';
+import { DISCORD_ROLE_IDS } from '../../config/discord-role-ids';
 import type { ApplicationCommandInteraction, Env } from '../../discord/types';
 import { darkroomStatsCommand } from './darkroomStats';
 import { equipmentTermsMessageCommand } from './equipmentTermsMessage';
+import { keyCommand } from './key';
 import { studioMessageCommand } from './studioMessage';
 
 const originalFetch = globalThis.fetch;
@@ -113,6 +115,85 @@ test('equipment-terms-message does not post when API denies its scope', async ()
   assert.equal(discordRequests, 0);
   assert.match(response.data?.content ?? '', /not authorized/i);
 });
+
+test('key uses the selected semester deadline from the website API', async () => {
+  const interaction = createKeyInteraction('semester', 'spring-2027');
+  const deadline = '2027-05-16T04:00:00.000Z';
+  const requests: unknown[] = [];
+  const response = await keyCommand.execute(
+    interaction,
+    apiEnv(async (request) => {
+      requests.push(await request.json());
+      return Response.json({
+        expiresAt: deadline,
+        id: 'key-id',
+        key: 'ABCD-EF12-3456-7890',
+        semesterId: 'spring-2027',
+      });
+    }),
+  );
+
+  assert.deepEqual(requests, [
+    {
+      discordId: 'scoped-manager',
+      semesterId: 'spring-2027',
+      tier: 'member',
+    },
+  ]);
+  assert.equal(
+    response.data?.embeds?.[0]?.fields?.find(
+      (field) => field.name === 'Expires',
+    )?.value,
+    deadline,
+  );
+});
+
+test('key continues accepting a legacy explicit date', async () => {
+  const legacyDate = '2026-12-30';
+  const interaction = createKeyInteraction('expires_at', legacyDate);
+  const requests: unknown[] = [];
+  const response = await keyCommand.execute(
+    interaction,
+    apiEnv(async (request) => {
+      requests.push(await request.json());
+      return Response.json({ id: 'key-id', key: 'ABCD-EF12-3456-7890' });
+    }),
+  );
+
+  assert.deepEqual(requests, [
+    {
+      discordId: 'scoped-manager',
+      expiresAt: legacyDate,
+      tier: 'member',
+    },
+  ]);
+  assert.equal(
+    response.data?.embeds?.[0]?.fields?.find(
+      (field) => field.name === 'Expires',
+    )?.value,
+    legacyDate,
+  );
+});
+
+function createKeyInteraction(
+  option: string,
+  value: string,
+): ApplicationCommandInteraction {
+  return {
+    ...commandInteraction('key'),
+    data: {
+      name: 'key',
+      options: [
+        { name: 'tier', value: 'member' },
+        { name: option, value },
+      ],
+    },
+    member: {
+      roles: [DISCORD_ROLE_IDS.executive],
+      user: { id: 'scoped-manager' },
+    },
+  };
+}
 
 function commandInteraction(name: string): ApplicationCommandInteraction {
   return {

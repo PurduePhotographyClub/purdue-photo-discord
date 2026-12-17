@@ -6,11 +6,14 @@
  */
 import type { GatewayInternalEvent } from '@pccbot/shared';
 import type { Env } from '../discord/types';
+import { getRequiredEnv } from '../utils/env';
+import { getErrorMessage } from '../utils/errors';
 import { createLogger } from '../utils/logger';
 import { handlePhotographerRequestReaction } from './photographerRequestStatusService';
 import { addDiscordUnverifiedRole } from './discordMemberRoleService';
 import { handleDiscordHoneypotMessage } from './discordHoneypotService';
 import { handleCompetitionGatewayEvent } from './discordCompetitionGatewayService';
+import { requestWebsiteApi } from './websiteApiService';
 
 export interface GatewayEventResult {
   handled: boolean;
@@ -52,11 +55,39 @@ export async function handleGatewayEvent(
   }
 
   if (event.eventType === 'GUILD_MEMBER_ADD' && event.userId) {
-    await addDiscordUnverifiedRole(env, event.userId);
-    return { handled: true };
+    return handleMemberJoin(env, event.guildId, event.userId);
   }
 
   return { handled: false };
+}
+
+async function handleMemberJoin(
+  env: Env,
+  guildId: string | undefined,
+  discordId: string,
+): Promise<GatewayEventResult> {
+  if (
+    guildId !== getRequiredEnv(env, 'DISCORD_GUILD_ID') ||
+    !/^\d{17,20}$/.test(discordId)
+  ) {
+    return { handled: false };
+  }
+  const result = await addDiscordUnverifiedRole(env, discordId);
+  if (result.inGuild) {
+    await requestWebsiteApi(env, '/memberships/discord-rejoin', {
+      body: { discordId },
+      method: 'POST',
+    }).catch((error) => {
+      logger.warn(
+        'Failed to queue membership role sync after a member joined.',
+        {
+          discordId,
+          error: getErrorMessage(error),
+        },
+      );
+    });
+  }
+  return { handled: true };
 }
 
 function readEmojiName(payload: Record<string, unknown>): string | undefined {

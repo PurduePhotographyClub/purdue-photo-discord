@@ -387,10 +387,16 @@ function queueVerificationWelcomeMessage(
 function buildMemberRolesSyncInput(event: DiscordMemberRolesSyncInternalEvent) {
   return {
     discordId: event.discordId,
+    ...(event.expiredTier !== undefined
+      ? { expiredTier: event.expiredTier }
+      : {}),
     ...(event.membershipExpired !== undefined
       ? { membershipExpired: event.membershipExpired }
       : {}),
     ...(event.nickname ? { nickname: event.nickname } : {}),
+    ...(event.preserveExpiredMarker !== undefined
+      ? { preserveExpiredMarker: event.preserveExpiredMarker }
+      : {}),
     roleConfiguration: event.roleConfiguration,
     ...(event.tier !== undefined ? { tier: event.tier } : {}),
   };
