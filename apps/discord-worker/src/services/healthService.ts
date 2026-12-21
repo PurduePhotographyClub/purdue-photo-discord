@@ -11,6 +11,7 @@ import {
   type UrlEnvResult,
 } from '../utils/env';
 import { getErrorMessage } from '../utils/errors';
+import { createLogger } from '../utils/logger';
 
 export type ServiceHealthStatus =
   'online' | 'offline' | 'not_configured' | 'invalid_config';
@@ -45,6 +46,7 @@ type Fetcher = (
 
 const CHECK_TIMEOUT_MS = 4_000;
 const COMING_SOON_PAGES = [{ name: 'Exposure Triangle', path: '/exposure' }];
+const logger = createLogger('health');
 
 export async function getSystemHealth(
   env: Env,
@@ -57,7 +59,7 @@ export async function getSystemHealth(
   const [website, gateway, api, dashboard, wiki, comingSoonPages] =
     await Promise.all([
       checkConfiguredUrl('Website', websiteUrl, fetcher, '/'),
-      checkGatewayHealth(env, fetcher),
+      checkGatewayHealth(env),
       checkApiHealth(env),
       checkConfiguredUrl('Dashboard', websiteUrl, fetcher, '/dashboard'),
       checkConfiguredUrl('Wiki', wikiUrl, fetcher, '/'),
@@ -83,22 +85,25 @@ export async function getSystemHealth(
   };
 }
 
-async function checkGatewayHealth(
-  env: Env,
-  _fetcher: Fetcher,
-): Promise<ServiceHealthCheck> {
-  if (env.GATEWAY_SERVICE) {
-    return checkEndpoint(
-      'Gateway',
-      getGatewayServiceUrl('/health'),
-      (input, init) => env.GATEWAY_SERVICE!.fetch(input, init),
-    );
+async function checkGatewayHealth(env: Env): Promise<ServiceHealthCheck> {
+  const service = env.GATEWAY_SERVICE;
+  if (!service) {
+    return { name: 'Gateway', status: 'not_configured' };
   }
 
-  return {
-    name: 'Gateway',
-    status: 'not_configured',
-  };
+  const check = await checkEndpoint(
+    'Gateway',
+    getGatewayServiceUrl('/health'),
+    (input, init) => service.fetch(input, init),
+    (statusCode) => statusCode === 200,
+  );
+  if (check.status === 'offline') {
+    logger.warn('Gateway health check failed.', {
+      error: check.error,
+      statusCode: check.statusCode,
+    });
+  }
+  return check;
 }
 
 async function checkConfiguredUrl(
@@ -147,6 +152,7 @@ async function checkEndpoint(
   name: string,
   url: string,
   fetcher: Fetcher,
+  isHealthy: (statusCode: number) => boolean = (statusCode) => statusCode < 500,
 ): Promise<ServiceHealthCheck> {
   // HEAD keeps checks cheap for normal endpoints. Content checks use GET below.
   const startedAt = Date.now();
@@ -163,7 +169,7 @@ async function checkEndpoint(
     return {
       latencyMs: Date.now() - startedAt,
       name,
-      status: response.status < 500 ? 'online' : 'offline',
+      status: isHealthy(response.status) ? 'online' : 'offline',
       statusCode: response.status,
       url,
     };

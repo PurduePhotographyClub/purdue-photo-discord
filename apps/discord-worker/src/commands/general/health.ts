@@ -43,7 +43,7 @@ function createHealthResponse(
     {
       inline: true,
       name: 'Gateway',
-      value: formatServiceCheck(report.checks.gateway),
+      value: formatGatewayCheck(report.checks.gateway),
     },
     {
       inline: true,
@@ -79,6 +79,22 @@ function createHealthResponse(
   };
 
   return ephemeralResponse(payload);
+}
+
+function formatGatewayCheck(check: ServiceHealthCheck): string {
+  if (check.status !== 'offline') {
+    return formatServiceCheck(check);
+  }
+
+  if (check.statusCode === undefined) {
+    return formatLines([
+      '**Status:** 🟡 Health check unavailable',
+      'The Worker could not reach the private health endpoint.',
+    ]);
+  }
+
+  const status = check.statusCode === 503 ? 'Not ready' : 'Health check failed';
+  return `**Status:** 🔴 ${status}${formatStatusCode(check.statusCode)}`;
 }
 
 function formatServiceCheck(check: ServiceHealthCheck): string {
