@@ -7,6 +7,7 @@ import { discordApiRequest } from '../discord/api';
 import { PHOTOGRAPHER_REQUEST_CHANNEL_IDS } from '../config/discord-channel-ids';
 import { DISCORD_ROLE_IDS } from '../config/discord-role-ids';
 import { editDiscordMessage } from './discordMessageService';
+import { DiscordApiError } from '../utils/errors';
 import { createLogger } from '../utils/logger';
 
 type PhotographerRequestStatus =
@@ -154,9 +155,24 @@ export async function handlePhotographerRequestReaction(
     }
 
     const guildId = event.guildId ?? env.DISCORD_GUILD_ID;
+    const memberCache = new Map<
+      string,
+      Promise<DiscordGuildMemberResponse | null>
+    >();
     const [reachedBy, acceptedBy, cancelledBy] = await Promise.all([
-      getReactionParticipants(env, channelId, messageId, guildId, EYES_EMOJI),
-      getReactionParticipants(env, channelId, messageId, guildId, CAMERA_EMOJI),
+      getReactionParticipants(env, channelId, messageId, guildId, EYES_EMOJI, {
+        memberCache,
+      }),
+      getReactionParticipants(
+        env,
+        channelId,
+        messageId,
+        guildId,
+        CAMERA_EMOJI,
+        {
+          memberCache,
+        },
+      ),
       getReactionParticipants(
         env,
         channelId,
@@ -164,6 +180,7 @@ export async function handlePhotographerRequestReaction(
         guildId,
         CANCEL_EMOJI,
         {
+          memberCache,
           requireExecutive: true,
         },
       ),
@@ -330,25 +347,50 @@ async function getDiscordMessage(
   );
 }
 
+const MAX_REACTION_USERS_PER_EMOJI = 100;
+const MEMBER_LOOKUP_BATCH_SIZE = 5;
+
 async function getReactionParticipants(
   env: Env,
   channelId: string,
   messageId: string,
   guildId: string | undefined,
   emoji: string,
-  options: { requireExecutive?: boolean } = {},
+  options: {
+    memberCache?: Map<string, Promise<DiscordGuildMemberResponse | null>>;
+    requireExecutive?: boolean;
+  } = {},
 ): Promise<ReactionParticipant[]> {
   const users = await getReactionUsers(env, channelId, messageId, emoji);
-  const participants = await Promise.all(
-    users
-      .filter(
-        (user): user is DiscordUserResponse & { id: string } =>
-          Boolean(user.id) && user.bot !== true,
-      )
-      .map(async (user) => {
-        const member = guildId
-          ? await getGuildMember(env, guildId, user.id)
-          : null;
+  const humanUsers = users
+    .filter(
+      (user): user is DiscordUserResponse & { id: string } =>
+        Boolean(user.id) && user.bot !== true,
+    )
+    .slice(0, MAX_REACTION_USERS_PER_EMOJI);
+
+  const memberCache =
+    options.memberCache ??
+    new Map<string, Promise<DiscordGuildMemberResponse | null>>();
+  const participants: Array<ReactionParticipant | null> = [];
+
+  for (
+    let offset = 0;
+    offset < humanUsers.length;
+    offset += MEMBER_LOOKUP_BATCH_SIZE
+  ) {
+    const batch = humanUsers.slice(offset, offset + MEMBER_LOOKUP_BATCH_SIZE);
+    const batchResults = await Promise.all(
+      batch.map(async (user) => {
+        let member: DiscordGuildMemberResponse | null = null;
+        if (guildId) {
+          let pending = memberCache.get(user.id);
+          if (!pending) {
+            pending = getGuildMember(env, guildId, user.id);
+            memberCache.set(user.id, pending);
+          }
+          member = await pending;
+        }
         const roles = member?.roles ?? [];
 
         if (
@@ -364,7 +406,9 @@ async function getReactionParticipants(
           roles,
         };
       }),
-  );
+    );
+    participants.push(...batchResults);
+  }
 
   return uniqueParticipants(
     participants.filter((item): item is ReactionParticipant => item !== null),
@@ -377,21 +421,10 @@ async function getReactionUsers(
   messageId: string,
   emoji: string,
 ) {
-  try {
-    return await discordApiRequest<DiscordUserResponse[]>(
-      env,
-      `/channels/${channelId}/messages/${messageId}/reactions/${encodeURIComponent(emoji)}?limit=100`,
-    );
-  } catch (error) {
-    logger.warn('Unable to read photographer request reactions.', {
-      channelId,
-      emoji,
-      error,
-      messageId,
-    });
-
-    return [];
-  }
+  return discordApiRequest<DiscordUserResponse[]>(
+    env,
+    `/channels/${channelId}/messages/${messageId}/reactions/${encodeURIComponent(emoji)}?limit=${MAX_REACTION_USERS_PER_EMOJI}`,
+  );
 }
 
 async function getGuildMember(
@@ -404,8 +437,11 @@ async function getGuildMember(
       env,
       `/guilds/${guildId}/members/${userId}`,
     );
-  } catch {
-    return null;
+  } catch (error) {
+    if (error instanceof DiscordApiError && error.status === 404) {
+      return null;
+    }
+    throw error;
   }
 }
 
@@ -433,10 +469,14 @@ function resolveReactionStatus(
   embed: DiscordEmbed,
   reactionStatus: PhotographerRequestStatus,
 ): PhotographerRequestStatus {
+  if (reactionStatus === 'CANCELLED' || reactionStatus === 'ACCEPTED') {
+    return reactionStatus;
+  }
+
   const currentStatus = readPhotographerRequestStatus(embed);
   if (
-    currentStatus === 'EXPIRED' &&
-    (reactionStatus === 'OPEN' || reactionStatus === 'REACHED')
+    currentStatus === 'EXPIRED' ||
+    isPhotographerRequestEventExpired(embed, new Date())
   ) {
     return 'EXPIRED';
   }

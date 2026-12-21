@@ -11,6 +11,7 @@ import { handleGatewayEvent } from './gatewayEventService';
 
 const HONEYPOT_CHANNEL_ID = '1519110560925483008';
 const HONEYPOT_ROLE_ID = '1515784633374212247';
+const VERIFIED_ROLE_ID = '1503180707550199920';
 const SAFE_CHANNEL_ID = '1524160150624010331';
 
 const originalFetch = globalThis.fetch;
@@ -66,6 +67,36 @@ test('handleDiscordHoneypotMessage deletes a real user message and applies the h
   assert.deepEqual(requests, [
     `DELETE /api/v10/channels/${HONEYPOT_CHANNEL_ID}/messages/message-123`,
     `PUT /api/v10/guilds/guild-123/members/user-123/roles/${HONEYPOT_ROLE_ID}`,
+    `DELETE /api/v10/guilds/guild-123/members/user-123/roles/${VERIFIED_ROLE_ID}`,
+  ]);
+  assert.deepEqual(result, { handled: true });
+});
+
+test('handleDiscordHoneypotMessage still quarantines and strips verified role if message was already deleted (404)', async () => {
+  const requests: string[] = [];
+
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    const entry = `${init?.method ?? 'GET'} ${url.pathname}`;
+    requests.push(entry);
+    if (entry.startsWith('DELETE /api/v10/channels/')) {
+      return Response.json({ message: 'Unknown Message' }, { status: 404 });
+    }
+    return new Response(null, { status: 204 });
+  };
+
+  const result = await handleDiscordHoneypotMessage(
+    createMessageCreateEvent({
+      authorBot: false,
+      channelId: HONEYPOT_CHANNEL_ID,
+    }),
+    createEnv(),
+  );
+
+  assert.deepEqual(requests, [
+    `DELETE /api/v10/channels/${HONEYPOT_CHANNEL_ID}/messages/message-123`,
+    `PUT /api/v10/guilds/guild-123/members/user-123/roles/${HONEYPOT_ROLE_ID}`,
+    `DELETE /api/v10/guilds/guild-123/members/user-123/roles/${VERIFIED_ROLE_ID}`,
   ]);
   assert.deepEqual(result, { handled: true });
 });
@@ -91,6 +122,7 @@ test('handleGatewayEvent listens for honeypot messages', async () => {
   assert.deepEqual(requests, [
     `DELETE /api/v10/channels/${HONEYPOT_CHANNEL_ID}/messages/message-123`,
     `PUT /api/v10/guilds/guild-123/members/user-123/roles/${HONEYPOT_ROLE_ID}`,
+    `DELETE /api/v10/guilds/guild-123/members/user-123/roles/${VERIFIED_ROLE_ID}`,
   ]);
   assert.deepEqual(result, { handled: true });
 });

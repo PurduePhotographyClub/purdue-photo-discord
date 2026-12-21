@@ -4,6 +4,8 @@ import { DISCORD_ROLE_IDS } from '../config/discord-role-ids';
 import { discordApiRequest } from '../discord/api';
 import type { Env } from '../discord/types';
 import { getRequiredEnv } from '../utils/env';
+import { DiscordApiError } from '../utils/errors';
+import { getServerVerifiedRoleId } from './discordMemberRoleService';
 import { sendDiscordMessage } from './discordMessageService';
 
 export const HONEYPOT_WARNING_MESSAGE = [
@@ -72,6 +74,7 @@ export async function handleDiscordHoneypotMessage(
 
   await deleteDiscordMessage(env, DISCORD_CHANNEL_IDS.honeypot, messageId);
   await addHoneypotRole(env, guildId, userId);
+  await removeVerifiedRole(env, guildId, userId);
 
   return { handled: true };
 }
@@ -89,9 +92,20 @@ async function deleteDiscordMessage(
   channelId: string,
   messageId: string,
 ) {
-  await discordApiRequest(env, `/channels/${channelId}/messages/${messageId}`, {
-    method: 'DELETE',
-  });
+  try {
+    await discordApiRequest(
+      env,
+      `/channels/${channelId}/messages/${messageId}`,
+      {
+        method: 'DELETE',
+      },
+    );
+  } catch (error) {
+    if (error instanceof DiscordApiError && error.status === 404) {
+      return;
+    }
+    throw error;
+  }
 }
 
 async function addHoneypotRole(env: Env, guildId: string, userId: string) {
@@ -100,6 +114,29 @@ async function addHoneypotRole(env: Env, guildId: string, userId: string) {
     `/guilds/${guildId}/members/${userId}/roles/${DISCORD_ROLE_IDS.honeypotRestricted}`,
     { method: 'PUT' },
   );
+}
+
+async function removeVerifiedRole(env: Env, guildId: string, userId: string) {
+  const verifiedRoleId = getServerVerifiedRoleId(env);
+  if (
+    !verifiedRoleId ||
+    verifiedRoleId === DISCORD_ROLE_IDS.honeypotRestricted
+  ) {
+    return;
+  }
+
+  try {
+    await discordApiRequest(
+      env,
+      `/guilds/${guildId}/members/${userId}/roles/${verifiedRoleId}`,
+      { method: 'DELETE' },
+    );
+  } catch (error) {
+    if (error instanceof DiscordApiError && error.status === 404) {
+      return;
+    }
+    throw error;
+  }
 }
 
 function isAuthorBot(payload: Record<string, unknown>) {

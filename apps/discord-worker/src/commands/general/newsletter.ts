@@ -9,6 +9,12 @@ import { ephemeralResponse } from '../../discord/responses';
 import { requestWebsiteApi } from '../../services/websiteApiService';
 import { getOptionalEnv } from '../../utils/env';
 import { getErrorMessage } from '../../utils/errors';
+import { isQuarantinedDiscordRoleSet } from '../admin/permissions';
+
+const MAX_NEWSLETTER_NAME_LENGTH = 120;
+const MAX_NEWSLETTER_EMAIL_LENGTH = 254;
+const NEWSLETTER_COOLDOWN_MS = 60_000;
+const recentNewsletterSignupsByUser = new Map<string, number>();
 
 const STRING_OPTION = 3;
 const MANAGE_URL =
@@ -43,21 +49,55 @@ export const newsletterCommand: DiscordCommand = {
     ],
   },
   execute: async (interaction, env) => {
+    const actorDiscordId = interaction.member?.user?.id ?? interaction.user?.id;
+    if (!actorDiscordId || !/^\d{17,20}$/u.test(actorDiscordId)) {
+      return ephemeralResponse('Could not identify your Discord user ID.');
+    }
+
+    if (isQuarantinedDiscordRoleSet(interaction.member?.roles)) {
+      return ephemeralResponse(
+        'Your Discord account is currently restricted from using this command.',
+      );
+    }
+
+    const now = Date.now();
+    const lastAttempt = recentNewsletterSignupsByUser.get(actorDiscordId);
+    if (
+      lastAttempt !== undefined &&
+      now - lastAttempt < NEWSLETTER_COOLDOWN_MS
+    ) {
+      return ephemeralResponse(
+        'Please wait a minute before submitting another newsletter signup.',
+      );
+    }
+
     const options = interaction.data.options ?? [];
     const name = getStringOption(options, 'name')?.trim() ?? '';
     const email = getStringOption(options, 'email')?.trim().toLowerCase() ?? '';
 
-    if (!name) {
-      return ephemeralResponse('Please include your full name.');
+    if (!name || name.length > MAX_NEWSLETTER_NAME_LENGTH) {
+      return ephemeralResponse(
+        'Please include your full name (120 characters or fewer).',
+      );
     }
 
-    if (!isValidEmail(email)) {
+    if (email.length > MAX_NEWSLETTER_EMAIL_LENGTH || !isValidEmail(email)) {
       return ephemeralResponse('Please use a valid email address.');
+    }
+
+    recentNewsletterSignupsByUser.set(actorDiscordId, now);
+    if (recentNewsletterSignupsByUser.size > 500) {
+      for (const [userId, timestamp] of recentNewsletterSignupsByUser) {
+        if (now - timestamp >= NEWSLETTER_COOLDOWN_MS) {
+          recentNewsletterSignupsByUser.delete(userId);
+        }
+      }
     }
 
     try {
       const response = await requestWebsiteApi(env, '/newsletter/subscribe', {
         body: {
+          actorDiscordId,
           email,
           name,
           source: 'discord',

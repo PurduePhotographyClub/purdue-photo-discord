@@ -34,14 +34,21 @@ const logger = createLogger('website-api');
  * binding to the Discord Worker. This route deliberately bypasses the normal
  * /api/v1 path normalizer because it is a private internal endpoint.
  */
+function getWebsiteApiInternalToken(env: Env): string | undefined {
+  return (
+    getOptionalEnv(env, 'DISCORD_WORKER_INTERNAL_TOKEN') ??
+    getOptionalEnv(env, 'INTERNAL_TOKEN')
+  );
+}
+
 export async function claimGatewayRequestNonce(
   env: Env,
   nonce: string,
 ): Promise<boolean> {
-  const token = getOptionalEnv(env, 'INTERNAL_TOKEN');
+  const token = getWebsiteApiInternalToken(env);
   if (!token) {
     throw new ConfigError(
-      'INTERNAL_TOKEN is required for gateway nonce claims.',
+      'DISCORD_WORKER_INTERNAL_TOKEN or INTERNAL_TOKEN is required for gateway nonce claims.',
     );
   }
 
@@ -158,7 +165,7 @@ function createApiRequestInit(
     headers.set(ACTOR_DISCORD_ID_HEADER, actorDiscordId);
   }
 
-  const token = getOptionalEnv(env, 'INTERNAL_TOKEN');
+  const token = getWebsiteApiInternalToken(env);
   if (token) {
     headers.set(INTERNAL_TOKEN_HEADER, token);
   }

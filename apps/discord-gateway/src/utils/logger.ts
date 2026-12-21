@@ -99,13 +99,23 @@ function shouldRedact(key: string): boolean {
   return REDACTED_KEYS.some((redactedKey) => normalized.includes(redactedKey));
 }
 
-function redactSensitiveString(value: string): string {
+export function redactSensitiveString(value: string): string {
   return value
     .replace(
-      /(authorization|cookie|nonce|signature|token|secret|password|api[-_ ]?key)\s*[:=]\s*[^,&\s}]+/gi,
+      /(authorization\s*[:=]\s*)(?:(?:bearer|bot|basic)\s+)?[^,\r\n}]+/gi,
+      `$1${REDACTED}`,
+    )
+    .replace(/\b(bearer)\s+[a-z0-9._~+/-]{8,}=*/gi, `$1 ${REDACTED}`)
+    .replace(
+      /\b(bot)\s+[a-z0-9_-]{18,}\.[a-z0-9_-]{4,}\.[a-z0-9_-]{18,}/gi,
+      `$1 ${REDACTED}`,
+    )
+    .replace(/\b(basic)\s+[a-z0-9+/]{16,}={0,2}\b/gi, `$1 ${REDACTED}`)
+    .replace(/(cookie\s*[:=]\s*)[^,\r\n}]+/gi, `$1${REDACTED}`)
+    .replace(
+      /(nonce|signature|token|secret|password|api[-_ ]?key)\s*[:=]\s*[^,&\s}]+/gi,
       `$1=${REDACTED}`,
     )
-    .replace(/bearer\s+[a-z0-9._~+/-]+=*/gi, `Bearer ${REDACTED}`)
     .replace(
       /([?&](?:code|key|nonce|signature|token|secret)=)[^&#\s]+/gi,
       `$1${REDACTED}`,

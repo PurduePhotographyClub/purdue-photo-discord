@@ -19,21 +19,55 @@ export type DiscordRequestVerification =
       status: number;
     };
 
+const MAX_INTERACTION_BODY_BYTES = 128 * 1_024;
+const MAX_DISCORD_SIGNATURE_AGE_SECONDS = 5 * 60;
+
 export async function verifyDiscordRequest(
   request: Request,
   env: Env,
 ): Promise<DiscordRequestVerification> {
-  const signature = request.headers.get('x-signature-ed25519');
-  const timestamp = request.headers.get('x-signature-timestamp');
-  // Read the body exactly once and verify that byte-for-byte string. Re-parsing
-  // or rebuilding JSON before verifyKey would break Discord's signature check.
-  const body = await request.text();
+  const signature = request.headers.get('x-signature-ed25519')?.trim();
+  const timestamp = request.headers.get('x-signature-timestamp')?.trim();
 
   if (!signature || !timestamp) {
     return {
       ok: false,
       message: 'Missing Discord request signature.',
       status: 401,
+    };
+  }
+
+  if (!isFreshDiscordTimestamp(timestamp)) {
+    return {
+      ok: false,
+      message: 'Stale Discord request signature timestamp.',
+      status: 401,
+    };
+  }
+
+  const declaredContentLength = Number(request.headers.get('content-length'));
+  if (
+    Number.isFinite(declaredContentLength) &&
+    declaredContentLength > MAX_INTERACTION_BODY_BYTES
+  ) {
+    return {
+      ok: false,
+      message: 'Discord interaction payload is too large.',
+      status: 413,
+    };
+  }
+
+  // Read the body exactly once with a strict byte limit and verify that
+  // byte-for-byte string. Re-parsing before verifyKey would break Ed25519.
+  const body = await readBoundedRequestText(
+    request,
+    MAX_INTERACTION_BODY_BYTES,
+  );
+  if (body === null) {
+    return {
+      ok: false,
+      message: 'Discord interaction payload is too large.',
+      status: 413,
     };
   }
 
@@ -64,6 +98,54 @@ export async function verifyDiscordRequest(
     ok: true,
     interaction,
   };
+}
+
+function isFreshDiscordTimestamp(timestamp: string): boolean {
+  if (!/^\d{1,12}$/u.test(timestamp)) {
+    return false;
+  }
+
+  const parsedSeconds = Number(timestamp);
+  const nowSeconds = Math.floor(Date.now() / 1_000);
+  return (
+    Number.isSafeInteger(parsedSeconds) &&
+    Math.abs(nowSeconds - parsedSeconds) <= MAX_DISCORD_SIGNATURE_AGE_SECONDS
+  );
+}
+
+async function readBoundedRequestText(
+  request: Request,
+  maxBytes: number,
+): Promise<string | null> {
+  if (!request.body) {
+    return '';
+  }
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+
+    totalBytes += value.byteLength;
+    if (totalBytes > maxBytes) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(combined);
 }
 
 function parseDiscordInteraction(body: string): DiscordInteraction | undefined {

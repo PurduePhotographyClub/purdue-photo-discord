@@ -41,6 +41,11 @@ export async function handleDiscordScamReviewButton(
   }
 
   const roles = interaction.member?.roles ?? [];
+  if (roles.includes(DISCORD_ROLE_IDS.honeypotRestricted)) {
+    return ephemeralResponse(
+      'Your Discord account is currently restricted from resolving scam reviews.',
+    );
+  }
   if (
     !roles.includes(DISCORD_ROLE_IDS.admin) &&
     !roles.includes(DISCORD_ROLE_IDS.executive)

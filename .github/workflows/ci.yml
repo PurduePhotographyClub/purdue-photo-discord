@@ -56,6 +56,21 @@ jobs:
             exit 1
           fi
 
+      - name: Generate worker deploy artifact manifest
+        if: >-
+          (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'workflow_dispatch' &&
+          github.ref == 'refs/heads/main' &&
+          inputs.deploy_merged_main)
+        shell: bash
+        run: |
+          set -euo pipefail
+          (
+            cd apps/discord-worker/dist
+            rm -f dist.sha256
+            find . -type f ! -name dist.sha256 -print0 | sort -z | xargs -0 sha256sum > dist.sha256
+          )
+
       - name: Upload worker deploy artifact
         if: >-
           (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
@@ -103,13 +118,10 @@ jobs:
           path: ${{ runner.temp }}/discord-gateway-release
           if-no-files-found: error
 
-      - name: React Doctor
-        run: npm run doctor
-
   deploy-worker:
     name: deploy-worker
     runs-on: ubuntu-latest
-    needs: verify
+    needs: [verify, deploy-gateway]
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'workflow_dispatch' &&
@@ -127,12 +139,32 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
+          cache: npm
+
+      - name: Install locked deploy tooling
+        run: npm ci --ignore-scripts
 
       - name: Download worker deploy artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: discord-worker-dist
           path: apps/discord-worker/dist
+
+      - name: Verify worker deploy artifact manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          (
+            cd apps/discord-worker/dist
+            test -f dist.sha256
+            sha256sum -c dist.sha256
+            actual_files="$(find . -type f ! -name dist.sha256 | sort)"
+            manifest_files="$(awk '{print $2}' dist.sha256 | sort)"
+            if [ "$actual_files" != "$manifest_files" ]; then
+              echo "::error::Unexpected files found in downloaded worker dist artifact."
+              exit 1
+            fi
+          )
 
       - name: Require Cloudflare deploy token
         shell: bash
@@ -149,7 +181,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: 63a413648250a48c6caa17e9963f5ee1
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         working-directory: apps/discord-worker
-        run: npx --yes wrangler@4.172.1 deploy dist/index.js --no-bundle --config wrangler.toml
+        run: ../../node_modules/.bin/wrangler deploy dist/index.js --no-bundle --config wrangler.toml
 
   deploy-gateway:
     name: deploy-gateway

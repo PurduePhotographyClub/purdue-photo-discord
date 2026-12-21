@@ -58,6 +58,7 @@ type GatewayApiTransport = {
 
 const SIGNATURE_HEADER = 'x-pccbot-signature';
 const TIMESTAMP_HEADER = 'x-pccbot-timestamp';
+const NONCE_HEADER = 'x-pccbot-nonce';
 const logger = createLogger('gateway-api');
 
 export async function updateGatewayPresence(
@@ -121,11 +122,13 @@ async function requestGatewayApi(
   const method = 'POST';
   const requestBody = JSON.stringify(body);
   const timestamp = String(Date.now());
+  const nonce = crypto.randomUUID();
   const signature = await signInternalRequest(
     workerSecret,
     method,
     path,
     timestamp,
+    nonce,
     requestBody,
   );
 
@@ -137,6 +140,7 @@ async function requestGatewayApi(
       body: requestBody,
       headers: {
         'content-type': 'application/json;charset=UTF-8',
+        [NONCE_HEADER]: nonce,
         [SIGNATURE_HEADER]: signature,
         [TIMESTAMP_HEADER]: timestamp,
       },

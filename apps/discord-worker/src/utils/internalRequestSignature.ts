@@ -5,6 +5,7 @@ export async function signInternalRequest(
   method: string,
   path: string,
   timestamp: string,
+  nonce: string,
   body: string,
 ): Promise<string> {
   const key = await crypto.subtle.importKey(
@@ -18,7 +19,7 @@ export async function signInternalRequest(
     'HMAC',
     key,
     new TextEncoder().encode(
-      createSignaturePayload(method, path, timestamp, body),
+      createSignaturePayload(method, path, timestamp, nonce, body),
     ),
   );
 
@@ -29,9 +30,10 @@ function createSignaturePayload(
   method: string,
   path: string,
   timestamp: string,
+  nonce: string,
   body: string,
 ): string {
-  return [method.toUpperCase(), path, timestamp, body].join('\n');
+  return [method.toUpperCase(), path, timestamp, nonce, body].join('\n');
 }
 
 function toHex(buffer: ArrayBuffer): string {

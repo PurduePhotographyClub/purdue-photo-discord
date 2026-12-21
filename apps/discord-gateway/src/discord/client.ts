@@ -20,7 +20,7 @@ import {
 } from 'discord.js';
 import type { GatewayConfig, GatewayPresenceStatus } from '../config.js';
 import type { WorkerEventForwarder } from './forwarder.js';
-import type { Logger } from '../utils/logger.js';
+import { redactSensitiveString, type Logger } from '../utils/logger.js';
 import {
   createDiscordScamModerator,
   type DiscordScamModerationHealth,
@@ -132,12 +132,12 @@ export function createDiscordGatewayRunner(
   });
 
   client.on(Events.Error, (error) => {
-    lastError = getErrorMessage(error);
+    lastError = redactSensitiveString(getErrorMessage(error)).slice(0, 200);
     logger.error('Discord Gateway client error.', error);
   });
 
   client.on(Events.Warn, (message) => {
-    lastWarning = message;
+    lastWarning = redactSensitiveString(message).slice(0, 200);
     logger.warn('Discord Gateway client warning.', { message });
   });
 

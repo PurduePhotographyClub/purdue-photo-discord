@@ -13,7 +13,12 @@ import { errorJsonResponse } from './utils/json';
 import { createLogger } from './utils/logger';
 
 const logger = createLogger('worker');
-const router = AutoRouter();
+const router = AutoRouter({
+  catch: (error: unknown) => {
+    logger.error('Unhandled worker error.', error);
+    return errorJsonResponse(error);
+  },
+});
 
 // Keep public health checks, signed Discord callbacks, and internal automation
 // ingress on separate routes so auth expectations stay obvious at the edge.

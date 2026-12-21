@@ -327,16 +327,18 @@ async function handleMemberRolesEvent(
 ): Promise<Record<string, unknown>> {
   const result = await runMemberRoleEvent(event, env);
 
+  const isQuarantined = 'quarantined' in result && result.quarantined === true;
   if (
     event.type === 'website.discord.server_verification.complete' &&
-    result.inGuild
+    result.inGuild &&
+    !isQuarantined
   ) {
     queueVerificationWelcomeMessage(env, event, context);
   }
 
   return {
     ...result,
-    ok: true,
+    ok: !isQuarantined,
     type: event.type,
   };
 }

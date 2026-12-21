@@ -68,15 +68,18 @@ test('darkroom scoped managers reach API authorization without an Executive role
 });
 
 test('studio scoped managers can open and submit review modals before API authorization', async () => {
-  const buttonResponse = handleStudioReviewButton(
-    componentInteraction('studio_review:approve:request-123'),
-  );
+  const studioReviewBase = {
+    ...componentInteraction('studio_review:approve:request-123'),
+    channel_id: '1513603798029828218',
+    guild_id: 'guild-123',
+  };
+  const buttonResponse = handleStudioReviewButton(studioReviewBase);
   assert.equal(buttonResponse.type, InteractionResponseType.MODAL);
 
   const apiRequests: Request[] = [];
   const submitResponse = await handleStudioModalSubmit(
     {
-      ...componentInteraction('studio_review_modal:approve:request-123'),
+      ...studioReviewBase,
       data: {
         components: [],
         custom_id: 'studio_review_modal:approve:request-123',
@@ -102,17 +105,18 @@ test('studio scoped managers can open and submit review modals before API author
 });
 
 test('darkroom scoped managers can open and submit film review modals before API authorization', async () => {
-  const buttonResponse = handleFilmRequestReviewButton(
-    componentInteraction('film_request_review:fulfill:film-request-123'),
-  );
+  const filmReviewBase = {
+    ...componentInteraction('film_request_review:fulfill:film-request-123'),
+    channel_id: '1515283197850812499',
+    guild_id: 'guild-123',
+  };
+  const buttonResponse = handleFilmRequestReviewButton(filmReviewBase);
   assert.equal(buttonResponse.type, InteractionResponseType.MODAL);
 
   const apiRequests: Request[] = [];
   const submitResponse = await handleFilmRequestReviewModalSubmit(
     {
-      ...componentInteraction(
-        'film_request_review_modal:fulfill:film-request-123',
-      ),
+      ...filmReviewBase,
       data: {
         components: [],
         custom_id: 'film_request_review_modal:fulfill:film-request-123',

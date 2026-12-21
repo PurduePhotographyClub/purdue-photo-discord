@@ -180,6 +180,9 @@ test('the Jobs 101 acceptance button grants the Jobs role', async () => {
     const url = new URL(String(input));
     requests.push(`${init?.method ?? 'GET'} ${url.pathname}`);
     if (init?.method === undefined || init.method === 'GET') {
+      if (url.pathname.endsWith('/members/member-123')) {
+        return Response.json({ roles: [MEMBER_ROLE_ID] });
+      }
       return Response.json([
         { id: JOBS_ACCESS_ROLE_ID, permissions: '0', position: 1 },
       ]);
@@ -194,7 +197,9 @@ test('the Jobs 101 acceptance button grants the Jobs role', async () => {
 
   assert.deepEqual(requests, [
     'GET /api/v10/guilds/guild-123/roles',
+    'GET /api/v10/guilds/guild-123/members/member-123',
     `PUT /api/v10/guilds/guild-123/members/member-123/roles/${JOBS_ACCESS_ROLE_ID}`,
+    'GET /api/v10/guilds/guild-123/members/member-123',
   ]);
   assert.equal(
     response.data?.content,
@@ -210,6 +215,9 @@ test('the shared button dispatcher routes the Jobs 101 acceptance button', async
     const url = new URL(String(input));
     requests.push(`${init?.method ?? 'GET'} ${url.pathname}`);
     if (init?.method === undefined || init.method === 'GET') {
+      if (url.pathname.endsWith('/members/member-123')) {
+        return Response.json({ roles: [MEMBER_ROLE_ID] });
+      }
       return Response.json([
         { id: JOBS_ACCESS_ROLE_ID, permissions: '0', position: 1 },
       ]);
@@ -224,11 +232,51 @@ test('the shared button dispatcher routes the Jobs 101 acceptance button', async
 
   assert.deepEqual(requests, [
     'GET /api/v10/guilds/guild-123/roles',
+    'GET /api/v10/guilds/guild-123/members/member-123',
     `PUT /api/v10/guilds/guild-123/members/member-123/roles/${JOBS_ACCESS_ROLE_ID}`,
+    'GET /api/v10/guilds/guild-123/members/member-123',
   ]);
   assert.equal(
     response.data?.content,
     'You have confirmed that you read Jobs 101. You now have access to the job posting channels.',
+  );
+});
+
+test('the Jobs 101 button rejects quarantined members and rolls back concurrent membership revocation', async () => {
+  const quarantinedResponse = await handleJobsAccessButton(
+    componentInteraction([MEMBER_ROLE_ID, '1515784633374212247']),
+    createEnv(),
+  );
+  assert.match(quarantinedResponse.data?.content ?? '', /restricted/i);
+
+  let memberFetchCount = 0;
+  const requests: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    requests.push(`${init?.method ?? 'GET'} ${url.pathname}`);
+    if (init?.method === undefined || init.method === 'GET') {
+      if (url.pathname.endsWith('/members/member-123')) {
+        memberFetchCount += 1;
+        return Response.json({
+          roles: memberFetchCount === 1 ? [MEMBER_ROLE_ID] : [],
+        });
+      }
+      return Response.json([
+        { id: JOBS_ACCESS_ROLE_ID, permissions: '0', position: 1 },
+      ]);
+    }
+    return new Response(null, { status: 204 });
+  };
+
+  const raceResponse = await handleJobsAccessButton(
+    componentInteraction([MEMBER_ROLE_ID]),
+    createEnv(),
+  );
+  assert.match(raceResponse.data?.content ?? '', /active PPC Member role/i);
+  assert.ok(
+    requests.includes(
+      `DELETE /api/v10/guilds/guild-123/members/member-123/roles/${JOBS_ACCESS_ROLE_ID}`,
+    ),
   );
 });
 

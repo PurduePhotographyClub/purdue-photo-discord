@@ -6,5 +6,5 @@ export const eventCarpoolsCommand: DiscordCommand = {
     description: 'Create a community carpool for any event or trip.',
     name: 'event-carpools',
   },
-  execute: () => handleEventCarpoolsCommand(),
+  execute: (interaction, env) => handleEventCarpoolsCommand(interaction, env),
 };

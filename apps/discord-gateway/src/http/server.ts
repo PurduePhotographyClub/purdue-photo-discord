@@ -49,7 +49,17 @@ function createConfiguredHttpServer(
   let started = false;
 
   const server = createServer((request, response) => {
-    void handleGatewayRequest(request, response, config, gateway, logger);
+    handleGatewayRequest(request, response, config, gateway, logger).catch(
+      (error) => {
+        logger.error('Unhandled Gateway HTTP request error.', error);
+        if (!response.headersSent && !response.writableEnded) {
+          writeJson(request, response, 500, {
+            ok: false,
+            error: 'Internal server error',
+          });
+        }
+      },
+    );
   });
 
   server.on('error', (error) => {
@@ -123,13 +133,17 @@ async function handleGatewayRequest(
 }
 
 function parseRequestUrl(request: IncomingMessage): URL | undefined {
-  // IncomingMessage.url is a path, so provide a harmless base host for URL
-  // parsing. We only use pathname for routing.
+  // IncomingMessage.url is a path, so parse against a fixed loopback base
+  // instead of trusting the Host header. We only use pathname for routing.
   if (!request.url) {
     return undefined;
   }
 
-  return new URL(request.url, `http://${request.headers.host ?? 'localhost'}`);
+  try {
+    return new URL(request.url, 'http://localhost');
+  } catch {
+    return undefined;
+  }
 }
 
 function listen(

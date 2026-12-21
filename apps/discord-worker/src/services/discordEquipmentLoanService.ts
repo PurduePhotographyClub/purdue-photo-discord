@@ -1,3 +1,4 @@
+import { isQuarantinedDiscordRoleSet } from '../commands/admin/permissions';
 import { ephemeralResponse } from '../discord/responses';
 import type {
   ComponentInteraction,
@@ -123,6 +124,21 @@ export async function handleEquipmentLoanActionButton(
   const discordId = interaction.member?.user?.id ?? interaction.user?.id;
   if (!parsed || !discordId) {
     return ephemeralResponse('I could not identify this equipment loan.');
+  }
+
+  const configuredGuildId = getOptionalEnv(env, 'DISCORD_GUILD_ID');
+  if (
+    configuredGuildId &&
+    interaction.guild_id &&
+    interaction.guild_id !== configuredGuildId
+  ) {
+    return ephemeralResponse('This equipment loan button is not valid here.');
+  }
+
+  if (isQuarantinedDiscordRoleSet(interaction.member?.roles)) {
+    return ephemeralResponse(
+      'Your Discord account is currently restricted from managing equipment loans.',
+    );
   }
 
   if (isEquipmentReviewButtonCustomId(interaction.data.custom_id)) {
@@ -349,7 +365,7 @@ async function reconcileEquipmentLoanThreadMembers(
   event: EquipmentLoanSyncInternalEvent,
 ) {
   const activeDiscordIds = unique([
-    event.borrower.discordId,
+    ...(event.borrower.discordId ? [event.borrower.discordId] : []),
     ...(event.lender?.discordId ? [event.lender.discordId] : []),
     ...(event.managerDiscordIds ?? []),
   ]);
@@ -475,8 +491,8 @@ async function sendEquipmentLoanReminder(
         ? `Equipment loan overdue: ${event.equipment.name} was due ${formatPlainDate(event.dueDate)}. Please coordinate return.`
         : `Equipment loan reminder: ${event.equipment.name} is due ${formatPlainDate(event.dueDate)}.`;
   const reminderRecipients = unique([
-    event.borrower.discordId,
-    event.lender?.discordId ?? '',
+    ...(event.borrower.discordId ? [event.borrower.discordId] : []),
+    ...(event.lender?.discordId ? [event.lender.discordId] : []),
   ]);
 
   const deliveryResults = await Promise.allSettled([
@@ -545,10 +561,14 @@ async function notifyEquipmentLoanParticipants(
   event: EquipmentLoanSyncInternalEvent,
 ) {
   const notifications = [
-    {
-      content: buildEquipmentLoanDmContent(env, event, 'borrower'),
-      discordId: event.borrower.discordId,
-    },
+    ...(event.borrower.discordId
+      ? [
+          {
+            content: buildEquipmentLoanDmContent(env, event, 'borrower'),
+            discordId: event.borrower.discordId,
+          },
+        ]
+      : []),
     ...(event.lender?.discordId
       ? [
           {
@@ -639,7 +659,9 @@ function buildEquipmentLoanEmbed(
     {
       inline: true,
       name: 'Borrower',
-      value: `${event.borrower.name} (<@${event.borrower.discordId}>)`,
+      value: event.borrower.discordId
+        ? `${event.borrower.name} (<@${event.borrower.discordId}>)`
+        : event.borrower.name,
     },
     {
       inline: true,

@@ -1,3 +1,4 @@
+import { isQuarantinedDiscordRoleSet } from '../commands/admin/permissions';
 import { DISCORD_CHANNEL_IDS } from '../config/discord-channel-ids';
 import {
   DEFAULT_DISCORD_MEMBERSHIP_ROLE_CONFIGURATION,
@@ -139,6 +140,12 @@ export async function handleJobsAccessButton(
     }
 
     const memberRoleIds = interaction.member?.roles ?? [];
+    if (isQuarantinedDiscordRoleSet(memberRoleIds)) {
+      return ephemeralResponse(
+        'Your Discord account is currently restricted from accessing the job posting channels.',
+      );
+    }
+
     if (
       !memberRoleIds.includes(
         DEFAULT_DISCORD_MEMBERSHIP_ROLE_CONFIGURATION.memberRoleId,
@@ -156,11 +163,56 @@ export async function handleJobsAccessButton(
     }
 
     await assertJobsAccessRoleSafe(env, guildId);
+
+    const freshRolesBefore = await fetchCurrentMemberRoles(
+      env,
+      guildId,
+      discordId,
+    );
+    if (freshRolesBefore !== null) {
+      if (isQuarantinedDiscordRoleSet(freshRolesBefore)) {
+        return ephemeralResponse(
+          'Your Discord account is currently restricted from accessing the job posting channels.',
+        );
+      }
+      if (
+        !freshRolesBefore.includes(
+          DEFAULT_DISCORD_MEMBERSHIP_ROLE_CONFIGURATION.memberRoleId,
+        )
+      ) {
+        return ephemeralResponse(
+          'You need the PPC Member role before you can access the job posting channels.',
+        );
+      }
+    }
+
     await discordApiRequest(
       env,
       `/guilds/${guildId}/members/${discordId}/roles/${JOBS_ACCESS_ROLE_ID}`,
       { method: 'PUT' },
     );
+
+    const freshRolesAfter = await fetchCurrentMemberRoles(
+      env,
+      guildId,
+      discordId,
+    );
+    if (
+      freshRolesAfter !== null &&
+      (isQuarantinedDiscordRoleSet(freshRolesAfter) ||
+        !freshRolesAfter.includes(
+          DEFAULT_DISCORD_MEMBERSHIP_ROLE_CONFIGURATION.memberRoleId,
+        ))
+    ) {
+      await discordApiRequest(
+        env,
+        `/guilds/${guildId}/members/${discordId}/roles/${JOBS_ACCESS_ROLE_ID}`,
+        { method: 'DELETE' },
+      ).catch(() => undefined);
+      return ephemeralResponse(
+        'You need an active PPC Member role before you can access the job posting channels.',
+      );
+    }
 
     return ephemeralResponse(
       'You have confirmed that you read Jobs 101. You now have access to the job posting channels.',
@@ -171,6 +223,20 @@ export async function handleJobsAccessButton(
       'I could not give you access to the job posting channels. Please contact an Executive.',
     );
   }
+}
+
+async function fetchCurrentMemberRoles(
+  env: Env,
+  guildId: string,
+  discordId: string,
+): Promise<string[] | null> {
+  const member = await discordApiRequest<{ roles?: unknown }>(
+    env,
+    `/guilds/${guildId}/members/${discordId}`,
+  );
+  return Array.isArray(member?.roles)
+    ? member.roles.filter((role): role is string => typeof role === 'string')
+    : null;
 }
 
 async function assertJobsAccessRoleSafe(env: Env, guildId: string) {
