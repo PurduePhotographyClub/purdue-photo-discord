@@ -9,7 +9,12 @@ import type { IncomingMessage } from 'node:http';
 
 const SIGNATURE_HEADER = 'x-pccbot-signature';
 const TIMESTAMP_HEADER = 'x-pccbot-timestamp';
-const MAX_CLOCK_SKEW_MS = 5 * 60 * 1_000;
+const NONCE_HEADER = 'x-pccbot-nonce';
+const MAX_CLOCK_SKEW_MS = 60_000;
+const NONCE_TTL_MS = MAX_CLOCK_SKEW_MS * 2 + 15_000;
+const MAX_NONCE_LENGTH = 128;
+const MAX_STORED_NONCES = 4_096;
+const seenNonces = new Map<string, number>();
 
 export function isSignedGatewayRequest(
   request: IncomingMessage,
@@ -22,28 +27,41 @@ export function isSignedGatewayRequest(
   // The route passes the already-read body so the signature covers exactly what
   // will be parsed and applied.
   const timestamp = getHeader(request, TIMESTAMP_HEADER);
+  const nonce = getHeader(request, NONCE_HEADER);
   const signature = getHeader(request, SIGNATURE_HEADER);
 
-  // Missing or stale auth data is a fast no. The timestamp limits replayed
-  // requests if someone captures a signed call.
-  if (!timestamp || !signature || !isFreshTimestamp(timestamp)) {
+  // Missing, malformed, or stale auth data is a fast no. The timestamp and
+  // single-use nonce prevent replayed requests if a signed call is captured.
+  if (
+    !timestamp ||
+    !nonce ||
+    !signature ||
+    !isFreshTimestamp(timestamp) ||
+    !isValidNonce(nonce)
+  ) {
     return false;
   }
 
   const expectedSignature = signGatewayRequest({
     body: options.body,
     method: request.method ?? '',
+    nonce,
     path: options.path,
     secret: options.secret,
     timestamp,
   });
 
-  return safeEqual(signature, expectedSignature);
+  if (!safeEqual(signature, expectedSignature)) {
+    return false;
+  }
+
+  return claimNonce(nonce);
 }
 
 function signGatewayRequest(options: {
   body: string;
   method: string;
+  nonce: string;
   path: string;
   secret: string;
   timestamp: string;
@@ -57,6 +75,7 @@ function signGatewayRequest(options: {
         options.method.toUpperCase(),
         options.path,
         options.timestamp,
+        options.nonce,
         options.body,
       ].join('\n'),
     )
@@ -74,6 +93,34 @@ function isFreshTimestamp(timestamp: string): boolean {
     Number.isFinite(parsed) &&
     Math.abs(Date.now() - parsed) <= MAX_CLOCK_SKEW_MS
   );
+}
+
+function isValidNonce(nonce: string): boolean {
+  return nonce.length > 0 && nonce.length <= MAX_NONCE_LENGTH;
+}
+
+function claimNonce(nonce: string): boolean {
+  const now = Date.now();
+  for (const [storedNonce, expiresAt] of seenNonces) {
+    if (expiresAt <= now) {
+      seenNonces.delete(storedNonce);
+    }
+  }
+
+  const existingExpiry = seenNonces.get(nonce);
+  if (existingExpiry !== undefined && existingExpiry > now) {
+    return false;
+  }
+
+  if (seenNonces.size >= MAX_STORED_NONCES) {
+    const oldestKey = seenNonces.keys().next().value;
+    if (oldestKey !== undefined) {
+      seenNonces.delete(oldestKey);
+    }
+  }
+
+  seenNonces.set(nonce, now + NONCE_TTL_MS);
+  return true;
 }
 
 function getHeader(

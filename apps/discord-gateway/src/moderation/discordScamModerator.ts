@@ -106,7 +106,7 @@ export function createDiscordScamModerator(
         return;
       }
 
-      const member = await resolveMember(resolvedMessage, logger);
+      const member = await resolveMember(resolvedMessage, eventType, logger);
       if (!member) {
         lastFailure = 'member_context_unavailable';
         return;
@@ -292,6 +292,7 @@ export function createDiscordScamModerator(
           guild,
           logger,
           pending: claimableReview,
+          pendingReviews,
         });
       } catch (error) {
         pendingReviews = updatePendingReviewState(
@@ -390,14 +391,27 @@ function isExcludedScamChannel(
   );
 }
 
-async function resolveMember(message: Message, logger: Logger) {
-  if (message.member) {
+async function resolveMember(
+  message: Message,
+  eventType: ScamGatewayMessageEventType,
+  logger: Logger,
+) {
+  if (eventType !== 'MESSAGE_UPDATE' && message.member) {
     return message.member;
   }
 
   try {
-    return await message.guild?.members.fetch(message.author.id);
+    const fetched = await message.guild?.members.fetch({
+      force: true,
+      user: message.author.id,
+    });
+    if (fetched) {
+      return fetched;
+    }
   } catch (error) {
+    if (message.member) {
+      return message.member;
+    }
     logger.warn('Could not resolve the member for scam moderation.', {
       error,
       guildId: message.guildId ?? undefined,
@@ -406,6 +420,8 @@ async function resolveMember(message: Message, logger: Logger) {
     });
     return undefined;
   }
+
+  return message.member ?? undefined;
 }
 
 function createMessageContext(
@@ -596,20 +612,47 @@ async function restorePendingReview(input: {
   guild: Guild;
   logger: Logger;
   pending: PendingScamReview;
+  pendingReviews: ReadonlyMap<string, PendingScamReview>;
 }): Promise<
   Omit<DiscordScamReviewResult, 'status'> & {
     status: 'restored' | 'unavailable';
   }
 > {
   const { alert } = input.pending;
+  const hasNewerAlertForUser = [...input.pendingReviews.values()].some(
+    (other) =>
+      other.alert.messageId !== alert.messageId &&
+      other.alert.userId === alert.userId &&
+      other.expiresAt > input.pending.expiresAt,
+  );
+  if (hasNewerAlertForUser) {
+    return reviewResult(
+      false,
+      'unavailable',
+      'A newer scam moderation alert exists for this member, so automatic restoration was blocked.',
+    );
+  }
+
   const sourceMember = await input.guild.members
-    .fetch(alert.userId)
+    .fetch({ force: true, user: alert.userId })
     .catch(() => null);
   if (!sourceMember) {
     return reviewResult(
       false,
       'unavailable',
       'The member is unavailable, so their access could not be restored yet.',
+    );
+  }
+
+  const alertCreatedApproxAt = input.pending.expiresAt - 24 * 60 * 60 * 1_000;
+  if (
+    typeof sourceMember.joinedTimestamp === 'number' &&
+    sourceMember.joinedTimestamp > alertCreatedApproxAt
+  ) {
+    return reviewResult(
+      false,
+      'unavailable',
+      'The member rejoined after this alert, so automatic restoration was blocked.',
     );
   }
 

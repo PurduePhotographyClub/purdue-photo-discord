@@ -196,6 +196,13 @@ async function releaseDeletedCompetitionEntry(
   forumChannelId: string,
   entry: { messageId: string; threadId: string },
 ) {
+  if (
+    !/^\d{17,20}$/u.test(entry.threadId) ||
+    !/^\d{17,20}$/u.test(entry.messageId)
+  ) {
+    return false;
+  }
+
   try {
     await discordApiRequest(
       env,

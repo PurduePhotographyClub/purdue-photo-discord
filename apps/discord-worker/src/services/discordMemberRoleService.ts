@@ -35,6 +35,7 @@ export interface SyncDiscordMemberRolesResult {
   inGuild: boolean;
   nicknameUpdateReason?: DiscordNicknameUpdateFailureReason;
   nicknameUpdated?: boolean;
+  quarantined?: boolean;
   removedRoleIds: string[];
 }
 
@@ -99,11 +100,6 @@ export async function addDiscordUnverifiedRole(
     throw new BadRequestError('Discord user ID is required.');
   }
 
-  const unverifiedRoleId = getServerUnverifiedRoleId(env);
-  if (!unverifiedRoleId) {
-    throw new BadRequestError('Discord unverified role ID is not configured.');
-  }
-
   const member = await getGuildMember(env, guildId, trimmedDiscordId);
   if (!member) {
     return {
@@ -114,15 +110,32 @@ export async function addDiscordUnverifiedRole(
     };
   }
 
+  const unverifiedRoleId = getServerUnverifiedRoleId(env);
+  if (!unverifiedRoleId) {
+    logger.warn(
+      'Skipping unverified role assignment because DISCORD_UNVERIFIED_ROLE_ID is unset or matches the verified role.',
+      { discordId: trimmedDiscordId },
+    );
+    return {
+      addedRoleIds: [],
+      failedRoleIds: [],
+      inGuild: true,
+      quarantined: true,
+      removedRoleIds: [],
+    };
+  }
+
   const existingRoleIds = new Set(member.roles ?? []);
   if (
     existingRoleIds.has(getServerVerifiedRoleId(env)) ||
-    existingRoleIds.has(unverifiedRoleId)
+    existingRoleIds.has(unverifiedRoleId) ||
+    existingRoleIds.has(DISCORD_ROLE_IDS.honeypotRestricted)
   ) {
     return {
       addedRoleIds: [],
       failedRoleIds: [],
       inGuild: true,
+      quarantined: true,
       removedRoleIds: [],
     };
   }
@@ -169,6 +182,20 @@ export async function completeDiscordServerVerification(
 
   const unverifiedRoleId = getServerUnverifiedRoleId(env);
   const existingRoleIds = new Set(member.roles ?? []);
+  if (existingRoleIds.has(DISCORD_ROLE_IDS.honeypotRestricted)) {
+    logger.warn(
+      'Blocked Discord server verification role grant for quarantined member.',
+      { discordId: trimmedDiscordId },
+    );
+    return {
+      addedRoleIds: [],
+      failedRoleIds: [],
+      inGuild: true,
+      quarantined: true,
+      removedRoleIds: [],
+    };
+  }
+
   const addedRoleIds: string[] = [];
   const removedRoleIds: string[] = [];
   const nickname = normalizeDiscordVerificationNickname(options.nickname);
@@ -260,19 +287,26 @@ export async function syncDiscordMemberRoles(
   }
 
   const existingRoleIds = new Set(member.roles ?? []);
+  const isQuarantined = existingRoleIds.has(
+    DISCORD_ROLE_IDS.honeypotRestricted,
+  );
   const marker = input.membershipExpired
     ? getExpiredRoleId(input.expiredTier, existingRoleIds)
     : null;
   const preserveMarker = input.preserveExpiredMarker && !marker && !input.tier;
-  const desiredRoleIds = getDesiredRoleIds(
+  const rawDesiredRoleIds = getDesiredRoleIds(
     input.tier,
     marker,
     roleConfiguration,
   );
+  const desiredRoleIds = isQuarantined ? [] : rawDesiredRoleIds;
   // Anything managed by the website but no longer desired is cleaned up during every sync.
+  const shouldRevokeJobsAccess = !desiredRoleIds.includes(
+    roleConfiguration.memberRoleId,
+  );
   const roleIdsToRemove = uniqueRoleIds([
     ...getManagedRoleIds(roleConfiguration),
-    ...(marker ? [DISCORD_ROLE_IDS.jobsAccess] : []),
+    ...(shouldRevokeJobsAccess ? [DISCORD_ROLE_IDS.jobsAccess] : []),
   ]).filter(
     (roleId) =>
       existingRoleIds.has(roleId) &&
@@ -425,6 +459,13 @@ export async function resolveWebsiteStaffRoleForDiscordMember(
   }
 
   const existingRoleIds = new Set(member.roles ?? []);
+  if (existingRoleIds.has(DISCORD_ROLE_IDS.honeypotRestricted)) {
+    return {
+      inGuild: true,
+      matchedRoleIds: [],
+      websiteRole: null,
+    };
+  }
   const matchedRoleIds = [
     DISCORD_ROLE_IDS.admin,
     DISCORD_ROLE_IDS.executive,
@@ -726,10 +767,22 @@ export function getServerVerifiedRoleId(env: Env) {
   );
 }
 
-export function getServerUnverifiedRoleId(env: Env) {
-  return (
-    env.DISCORD_UNVERIFIED_ROLE_ID?.trim() || DISCORD_ROLE_IDS.serverUnverified
-  );
+export function getServerUnverifiedRoleId(env: Env): string | undefined {
+  const configured =
+    env.DISCORD_UNVERIFIED_ROLE_ID?.trim() || DISCORD_ROLE_IDS.serverUnverified;
+  if (!configured || !/^\d{17,20}$/u.test(configured)) {
+    return undefined;
+  }
+
+  const verifiedRoleId = getServerVerifiedRoleId(env);
+  if (
+    configured === verifiedRoleId ||
+    configured === DISCORD_ROLE_IDS.websiteVerified
+  ) {
+    return undefined;
+  }
+
+  return configured;
 }
 
 function readDiscordErrorCode(details: unknown) {

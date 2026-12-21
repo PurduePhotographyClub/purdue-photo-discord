@@ -1,4 +1,5 @@
 import { DISCORD_CHANNEL_IDS } from '../config/discord-channel-ids';
+import { DISCORD_ROLE_IDS } from '../config/discord-role-ids';
 import { getServerVerifiedRoleId } from './discordMemberRoleService';
 import { sendDiscordMessage } from './discordMessageService';
 import { requestWebsiteApi } from './websiteApiService';
@@ -79,6 +80,14 @@ export async function handleDiscordVerifyButton(
   const discordId = getInteractionUserId(interaction);
   if (!discordId) {
     return ephemeralResponse('Could not identify your Discord user.');
+  }
+
+  if (
+    interaction.member?.roles?.includes(DISCORD_ROLE_IDS.honeypotRestricted)
+  ) {
+    return ephemeralResponse(
+      'Your Discord account is currently restricted from completing server verification.',
+    );
   }
 
   const verifiedRoleId = getServerVerifiedRoleId(env);

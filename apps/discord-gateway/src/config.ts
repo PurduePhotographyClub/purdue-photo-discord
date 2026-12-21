@@ -285,7 +285,7 @@ function readHttpServerConfig(env: NodeJS.ProcessEnv): GatewayHttpServerConfig {
     host:
       readOptionalString(env, 'GATEWAY_HOST') ??
       readOptionalString(env, 'GATEWAY_HEALTH_HOST') ??
-      '0.0.0.0',
+      '127.0.0.1',
     port,
   };
 }

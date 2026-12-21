@@ -6,6 +6,7 @@ import {
   DEFAULT_DISCORD_MEMBERSHIP_ROLE_CONFIGURATION,
   DISCORD_ROLE_IDS,
 } from '../config/discord-role-ids';
+import { isQuarantinedDiscordRoleSet } from '../commands/admin/permissions';
 import { DISCORD_CHANNEL_IDS } from '../config/discord-channel-ids';
 import { ephemeralResponse } from '../discord/responses';
 import type {
@@ -671,10 +672,13 @@ function countUnicodeCharacters(value: string): number {
 function hasPpcMemberRole(interaction: {
   member?: { roles?: string[] };
 }): boolean {
+  const roles = interaction.member?.roles;
+  if (isQuarantinedDiscordRoleSet(roles)) {
+    return false;
+  }
+
   return Boolean(
-    interaction.member?.roles?.includes(
-      DEFAULT_DISCORD_MEMBERSHIP_ROLE_CONFIGURATION.memberRoleId,
-    ),
+    roles?.includes(DEFAULT_DISCORD_MEMBERSHIP_ROLE_CONFIGURATION.memberRoleId),
   );
 }
 
@@ -682,7 +686,10 @@ function canCorrectMemberReports(interaction: {
   member?: { roles?: string[] };
 }): boolean {
   const roles = interaction.member?.roles ?? [];
-  return roles.includes(DISCORD_ROLE_IDS.executive);
+  return (
+    roles.includes(DISCORD_ROLE_IDS.executive) &&
+    !isQuarantinedDiscordRoleSet(roles)
+  );
 }
 
 function memberRoleRequiredResponse(): DiscordInteractionResponse {

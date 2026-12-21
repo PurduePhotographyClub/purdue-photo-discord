@@ -21,7 +21,7 @@ export const DISCORD_ROLE_IDS = {
     facilities: '1460052180982829118',
     member: '1460053171358535803',
   },
-  serverUnverified: '1503180707550199920',
+  serverUnverified: undefined as string | undefined,
   serverVerified: '1503180707550199920',
   membershipTiers: {
     facilities: [

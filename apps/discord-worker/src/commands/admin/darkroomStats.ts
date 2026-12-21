@@ -8,6 +8,7 @@ import type {
 import { ephemeralResponse } from '../../discord/responses';
 import { requestWebsiteApi } from '../../services/websiteApiService';
 import { getErrorMessage } from '../../utils/errors';
+import { isQuarantinedDiscordRoleSet } from './permissions';
 
 const NUMBER_FORMATTER = new Intl.NumberFormat('en-US');
 
@@ -33,6 +34,20 @@ export const darkroomStatsCommand: DiscordCommand = {
     name: 'darkroom-stats',
   },
   execute: async (interaction, env) => {
+    const configuredGuildId = env.DISCORD_GUILD_ID?.trim();
+    if (
+      configuredGuildId &&
+      (!interaction.guild_id || interaction.guild_id !== configuredGuildId)
+    ) {
+      return ephemeralResponse('This command is not valid here.');
+    }
+
+    if (isQuarantinedDiscordRoleSet(interaction.member?.roles)) {
+      return ephemeralResponse(
+        'Your Discord account is currently restricted from using this command.',
+      );
+    }
+
     const discordId = getInteractionUserId(interaction);
     if (!discordId) {
       return ephemeralResponse('Could not identify your Discord user ID.');

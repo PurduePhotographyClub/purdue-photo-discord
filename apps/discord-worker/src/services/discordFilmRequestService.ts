@@ -61,6 +61,24 @@ export function handleFilmRequestReviewButton(
     return ephemeralResponse('I could not identify that film request.');
   }
 
+  if (
+    !interaction.channel_id ||
+    interaction.channel_id !== FILM_REQUEST_REVIEW_CHANNEL_ID
+  ) {
+    return ephemeralResponse(
+      'Film request reviews can only be submitted from the film request review channel.',
+    );
+  }
+
+  if (
+    !interaction.guild_id ||
+    interaction.member?.roles?.includes('1515784633374212247')
+  ) {
+    return ephemeralResponse(
+      'Your Discord account is currently restricted from reviewing film requests.',
+    );
+  }
+
   return {
     data: createFilmRequestReviewModalPayload(review.action, review.requestId),
     type: InteractionResponseType.MODAL,
@@ -76,6 +94,33 @@ export async function handleFilmRequestReviewModalSubmit(
   );
   if (!review) {
     return ephemeralResponse('I could not identify that film request.');
+  }
+
+  const configuredGuildId = env.DISCORD_GUILD_ID?.trim();
+  if (
+    configuredGuildId &&
+    interaction.guild_id &&
+    interaction.guild_id !== configuredGuildId
+  ) {
+    return ephemeralResponse('This film request review is not valid here.');
+  }
+
+  if (
+    !interaction.channel_id ||
+    interaction.channel_id !== FILM_REQUEST_REVIEW_CHANNEL_ID
+  ) {
+    return ephemeralResponse(
+      'Film request reviews can only be submitted from the film request review channel.',
+    );
+  }
+
+  if (
+    !interaction.guild_id ||
+    interaction.member?.roles?.includes('1515784633374212247')
+  ) {
+    return ephemeralResponse(
+      'Your Discord account is currently restricted from reviewing film requests.',
+    );
   }
 
   const discordId = interaction.member?.user?.id ?? interaction.user?.id;

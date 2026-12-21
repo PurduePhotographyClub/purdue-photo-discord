@@ -93,8 +93,10 @@ export interface ScamModerationService {
 
 const DEDUPLICATION_TTL_MS = 10 * 60 * 1_000;
 const ANNOUNCEMENT_COOLDOWN_MS = 30 * 1_000;
+const REPORTED_ALERT_COOLDOWN_MS = 60 * 1_000;
 const MAX_DEDUPLICATION_ENTRIES = 2_000;
 const MAX_ANNOUNCEMENT_CHANNEL_ENTRIES = 500;
+const MAX_REPORTED_ALERT_USER_ENTRIES = 1_000;
 const PUBLIC_ANNOUNCEMENT_COPY = '🚨 Likely scam removed. Nice try. 🤡';
 
 export function createScamModerationService(
@@ -102,6 +104,7 @@ export function createScamModerationService(
 ): ScamModerationService {
   let recentMessageIds: ReadonlyMap<string, number> = new Map();
   let recentAnnouncementChannelIds: ReadonlyMap<string, number> = new Map();
+  let recentReportedAlertUserIds: ReadonlyMap<string, number> = new Map();
 
   return {
     async moderate(message, actions) {
@@ -124,9 +127,14 @@ export function createScamModerationService(
         };
       }
 
+      const isReportedOnlyReview =
+        analysis.requiresReview && analysis.reportedContext;
+      const deduplicationKey = isReportedOnlyReview
+        ? `reported:${message.messageId}`
+        : `enforced:${message.messageId}`;
       const claim = claimMessageId(
         recentMessageIds,
-        message.messageId,
+        deduplicationKey,
         message.observedAtTimestamp,
       );
       recentMessageIds = claim.nextEntries;
@@ -180,10 +188,32 @@ export function createScamModerationService(
             )
           : Promise.resolve(true);
 
-      if (analysis.requiresReview && analysis.reportedContext) {
+      if (isReportedOnlyReview) {
+        const userAlertClaim = claimExpiringKey(
+          recentReportedAlertUserIds,
+          message.userId,
+          message.observedAtTimestamp,
+          REPORTED_ALERT_COOLDOWN_MS,
+          MAX_REPORTED_ALERT_USER_ENTRIES,
+        );
+        recentReportedAlertUserIds = userAlertClaim.nextEntries;
+        if (!userAlertClaim.claimed) {
+          return {
+            analysis,
+            duplicate: true,
+            failedActions: [],
+            handled: true,
+            protectedMember: message.protectedMember,
+          };
+        }
+
         const alertSent = await sendAlert();
         if (!alertSent) {
-          recentMessageIds = releaseClaim(recentMessageIds, message.messageId);
+          recentMessageIds = releaseClaim(recentMessageIds, deduplicationKey);
+          recentReportedAlertUserIds = releaseClaim(
+            recentReportedAlertUserIds,
+            message.userId,
+          );
         }
         return {
           analysis,
@@ -198,7 +228,7 @@ export function createScamModerationService(
         actions.deleteMessage(message.channelId, message.messageId),
       );
       if (!messageDeleted) {
-        recentMessageIds = releaseClaim(recentMessageIds, message.messageId);
+        recentMessageIds = releaseClaim(recentMessageIds, deduplicationKey);
       }
 
       if (!message.protectedMember) {

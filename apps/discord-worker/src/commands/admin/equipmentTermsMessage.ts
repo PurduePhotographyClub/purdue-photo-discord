@@ -6,6 +6,7 @@ import { ephemeralResponse } from '../../discord/responses';
 import { postEquipmentTermsMessage } from '../../services/discordEquipmentLoanService';
 import { requestWebsiteApi } from '../../services/websiteApiService';
 import { AppError, getErrorMessage } from '../../utils/errors';
+import { isQuarantinedDiscordRoleSet } from './permissions';
 
 export const equipmentTermsMessageCommand: DiscordCommand = {
   definition: {
@@ -13,6 +14,21 @@ export const equipmentTermsMessageCommand: DiscordCommand = {
     name: 'equipment-terms-message',
   },
   execute: async (interaction, env) => {
+    const configuredGuildId = env.DISCORD_GUILD_ID?.trim();
+    if (
+      configuredGuildId &&
+      (!interaction.guild_id || interaction.guild_id !== configuredGuildId)
+    ) {
+      return ephemeralResponse(
+        'This command is only valid inside the PPC server.',
+      );
+    }
+    if (isQuarantinedDiscordRoleSet(interaction.member?.roles)) {
+      return ephemeralResponse(
+        'Your Discord account is currently restricted from using this command.',
+      );
+    }
+
     const discordId = interaction.member?.user?.id ?? interaction.user?.id;
     if (!discordId) {
       return ephemeralResponse('Could not identify your Discord user ID.');

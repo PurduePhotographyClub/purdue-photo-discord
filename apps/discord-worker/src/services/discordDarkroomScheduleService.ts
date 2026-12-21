@@ -261,6 +261,21 @@ export async function handleDarkroomScheduleSessionActionButton(
     return ephemeralResponse('I could not identify this darkroom session.');
   }
 
+  const configuredGuildId = env.DISCORD_GUILD_ID?.trim();
+  if (
+    configuredGuildId &&
+    interaction.guild_id &&
+    interaction.guild_id !== configuredGuildId
+  ) {
+    return ephemeralResponse('This darkroom session button is not valid here.');
+  }
+
+  if (interaction.member?.roles?.includes('1515784633374212247')) {
+    return ephemeralResponse(
+      'Your Discord account is currently restricted from managing darkroom sessions.',
+    );
+  }
+
   const result = await requestWebsiteApi(
     env,
     `/darkroom/schedule/${encodeURIComponent(slotId)}/session-by-discord`,
@@ -1008,7 +1023,10 @@ function buildScheduleEmbed(event: DarkroomScheduleSyncInternalEvent) {
   const roster =
     event.registrants.length > 0
       ? event.registrants
-          .map((registrant, index) => `${index + 1}. ${registrant.name}`)
+          .map(
+            (registrant, index) =>
+              `${index + 1}. ${escapeDiscordText(registrant.name)}`,
+          )
           .join('\n')
       : 'No one registered yet.';
 
@@ -1578,12 +1596,28 @@ function readSessionSlotIdFromCustomId(customId: string) {
   return '';
 }
 
+function escapeDiscordText(value: string) {
+  return value.replace(/[\\*_~`>|[\]()#@]/g, '\\$&');
+}
+
+function isSafeDiscordPathSegment(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    (typeof value === 'string' &&
+      value.length > 0 &&
+      /^[A-Za-z0-9_-]{1,64}$/u.test(value))
+  );
+}
+
 function isDarkroomWeeklyJoinMessageEvent(
   value: unknown,
 ): value is DarkroomScheduleWeeklyJoinMessageInternalEvent {
   return (
     isRecord(value) &&
     value.type === 'website.darkroom.schedule.weekly_join_message' &&
+    isSafeDiscordPathSegment(value.channelId) &&
+    isSafeDiscordPathSegment(value.messageId) &&
     typeof value.windowStart === 'string' &&
     typeof value.windowEnd === 'string' &&
     Array.isArray(value.slots) &&
@@ -1611,6 +1645,19 @@ function isDarkroomScheduleSyncEvent(
   return (
     isRecord(value) &&
     value.type === 'website.darkroom.schedule.sync' &&
+    isSafeDiscordPathSegment(value.channelId) &&
+    isSafeDiscordPathSegment(value.messageId) &&
+    (value.managerDiscordIds === undefined ||
+      (Array.isArray(value.managerDiscordIds) &&
+        value.managerDiscordIds.every((id) => isSafeDiscordPathSegment(id)))) &&
+    (value.removeDiscordIds === undefined ||
+      (Array.isArray(value.removeDiscordIds) &&
+        value.removeDiscordIds.every((id) => isSafeDiscordPathSegment(id)))) &&
+    (value.removeManagerDiscordIds === undefined ||
+      (Array.isArray(value.removeManagerDiscordIds) &&
+        value.removeManagerDiscordIds.every((id) =>
+          isSafeDiscordPathSegment(id),
+        ))) &&
     typeof value.slotId === 'string' &&
     typeof value.title === 'string' &&
     typeof value.startsAt === 'string' &&
@@ -1618,6 +1665,10 @@ function isDarkroomScheduleSyncEvent(
     typeof value.capacity === 'number' &&
     typeof value.registeredCount === 'number' &&
     Array.isArray(value.registrants) &&
+    value.registrants.every(
+      (registrant) =>
+        isRecord(registrant) && isSafeDiscordPathSegment(registrant.discordId),
+    ) &&
     (value.status === 'open' || value.status === 'cancelled')
   );
 }

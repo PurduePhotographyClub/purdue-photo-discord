@@ -163,7 +163,7 @@ export interface DarkroomScheduleWeeklyJoinMessageInternalEvent {
 }
 
 export interface StudioScheduleRequester {
-  discordId: string;
+  discordId?: string | null;
   name: string;
   userId: string;
 }
@@ -211,7 +211,7 @@ export interface StudioPendingReviewInternalEvent {
 }
 
 export interface EquipmentLoanParty {
-  discordId: string;
+  discordId?: string | null;
   name: string;
   userId: string;
 }

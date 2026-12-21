@@ -1,9 +1,12 @@
+import { DISCORD_CHANNEL_IDS } from '../../config/discord-channel-ids';
+import { discordApiRequest } from '../../discord/api';
 import { ephemeralResponse } from '../../discord/responses';
 import type {
   DiscordApplicationCommandOption,
   DiscordCommand,
 } from '../../discord/types';
 import { requestWebsiteApi } from '../../services/websiteApiService';
+import { DiscordApiError } from '../../utils/errors';
 import { createLogger } from '../../utils/logger';
 import { getExecutiveRoleError } from './permissions';
 
@@ -73,8 +76,39 @@ export const clearReportsCommand: DiscordCommand = {
         );
       }
 
+      const deletedMessageIds = readDeletedMessageIds(response);
+      let purgedMessages = 0;
+      for (const messageId of deletedMessageIds) {
+        try {
+          await discordApiRequest(
+            env,
+            `/channels/${DISCORD_CHANNEL_IDS.memberReports}/messages/${messageId}`,
+            { method: 'DELETE' },
+          );
+          purgedMessages += 1;
+        } catch (deleteError) {
+          if (
+            !(deleteError instanceof DiscordApiError) ||
+            deleteError.status !== 404
+          ) {
+            logger.warn(
+              'Could not delete cleared member report Discord embed.',
+              {
+                error: deleteError,
+                messageId,
+              },
+            );
+          }
+        }
+      }
+
+      const discordSuffix =
+        deletedMessageIds.length > 0
+          ? ` Purged ${formatCount(purgedMessages, 'Discord report embed')}.`
+          : '';
+
       return ephemeralResponse(
-        `Cleared ${formatCount(deleted.reports, 'report')}, ${formatCount(deleted.subjects, 'subject')}, ${formatCount(deleted.aliases, 'alias', 'aliases')}, and ${formatCount(deleted.audits, 'audit record')}.`,
+        `Cleared ${formatCount(deleted.reports, 'report')}, ${formatCount(deleted.subjects, 'subject')}, ${formatCount(deleted.aliases, 'alias', 'aliases')}, and ${formatCount(deleted.audits, 'audit record')}.${discordSuffix}`,
       );
     } catch (error) {
       logger.warn('Could not clear member reports.', { error });
@@ -118,6 +152,21 @@ function readDeletedReportCounts(value: unknown): DeletedReportCounts | null {
   }
 
   return counts as DeletedReportCounts;
+}
+
+function readDeletedMessageIds(value: unknown): string[] {
+  if (!isRecord(value) || !Array.isArray(value.deletedMessageIds)) {
+    return [];
+  }
+
+  return [
+    ...new Set(
+      value.deletedMessageIds.filter(
+        (id): id is string =>
+          typeof id === 'string' && DISCORD_SNOWFLAKE_PATTERN.test(id),
+      ),
+    ),
+  ];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -5,6 +5,7 @@ import type { DiscordCommand } from '../../discord/types';
 import { ephemeralResponse } from '../../discord/responses';
 import { requestWebsiteApi } from '../../services/websiteApiService';
 import { getErrorMessage } from '../../utils/errors';
+import { isQuarantinedDiscordRoleSet } from './permissions';
 
 interface StudioMessageApiResponse {
   channelId?: unknown;
@@ -18,6 +19,20 @@ export const studioMessageCommand: DiscordCommand = {
     name: 'studio-message',
   },
   execute: async (interaction, env) => {
+    const configuredGuildId = env.DISCORD_GUILD_ID?.trim();
+    if (
+      configuredGuildId &&
+      (!interaction.guild_id || interaction.guild_id !== configuredGuildId)
+    ) {
+      return ephemeralResponse('This command is not valid here.');
+    }
+
+    if (isQuarantinedDiscordRoleSet(interaction.member?.roles)) {
+      return ephemeralResponse(
+        'Your Discord account is currently restricted from using this command.',
+      );
+    }
+
     const actorDiscordId = interaction.member?.user?.id ?? interaction.user?.id;
     if (!actorDiscordId) {
       return ephemeralResponse('Could not identify your Discord user ID.');

@@ -9,6 +9,7 @@ import type {
   ModalSubmitInteraction,
 } from '../discord/types';
 import type { EventCarpoolExpiryInternalEvent } from '../internal-events/types';
+import { isQuarantinedDiscordRoleSet } from '../commands/admin/permissions';
 import { DISCORD_ROLE_IDS } from '../config/discord-role-ids';
 import { AppError, DiscordApiError, getErrorMessage } from '../utils/errors';
 import { getRequiredEnv } from '../utils/env';
@@ -58,7 +59,24 @@ interface DiscordForumThreadResult {
   message?: { id?: string };
 }
 
-export function handleEventCarpoolsCommand(): DiscordInteractionResponse {
+export function handleEventCarpoolsCommand(
+  interaction?: Pick<ApplicationCommandInteraction, 'guild_id' | 'member'>,
+  env?: Env,
+): DiscordInteractionResponse {
+  if (isQuarantinedDiscordRoleSet(interaction?.member?.roles)) {
+    return ephemeralResponse(
+      'Your Discord account is currently restricted from using event carpools.',
+    );
+  }
+  const configuredGuildId = env?.DISCORD_GUILD_ID?.trim();
+  if (
+    configuredGuildId &&
+    (!interaction?.guild_id || interaction.guild_id !== configuredGuildId)
+  ) {
+    return ephemeralResponse(
+      'Event carpools can only be created in the PPC server.',
+    );
+  }
   return {
     data: createEventCarpoolModal(),
     type: InteractionResponseType.MODAL,
@@ -74,8 +92,13 @@ export async function handleEventCarpoolsSetupCommand(
       'Only the Executive or Discord Admin role can set up event carpools.',
     );
   }
-  const guildId =
-    interaction.guild_id ?? getRequiredEnv(env, 'DISCORD_GUILD_ID');
+  const configuredGuildId = getRequiredEnv(env, 'DISCORD_GUILD_ID');
+  if (interaction.guild_id !== configuredGuildId) {
+    return ephemeralResponse(
+      'Event carpools can only be set up inside the PPC Discord server.',
+    );
+  }
+  const guildId = configuredGuildId;
   try {
     const forum = await ensureEventCarpoolForum(env, guildId);
     await ensureEventCarpoolStartPost(env, guildId, forum);
@@ -116,7 +139,20 @@ export async function handleEventCarpoolButton(
   const parsed = parseEventCarpoolButton(interaction.data.custom_id);
   if (!parsed)
     return ephemeralResponse('I could not identify that event carpool.');
-  if (parsed.action === 'create') return handleEventCarpoolsCommand();
+  if (isQuarantinedDiscordRoleSet(interaction.member?.roles)) {
+    return ephemeralResponse(
+      'Your Discord account is currently restricted from using event carpools.',
+    );
+  }
+  const configuredGuildId = env.DISCORD_GUILD_ID?.trim();
+  if (
+    configuredGuildId &&
+    (!interaction.guild_id || interaction.guild_id !== configuredGuildId)
+  ) {
+    return ephemeralResponse('This event carpool button is not valid here.');
+  }
+  if (parsed.action === 'create')
+    return handleEventCarpoolsCommand(interaction, env);
   if (parsed.action === 'drive') {
     return {
       data: createDriverModal(parsed.eventId),
@@ -165,6 +201,20 @@ export async function handleEventCarpoolModalSubmit(
   interaction: ModalSubmitInteraction,
   env: Env,
 ): Promise<DiscordInteractionResponse> {
+  if (isQuarantinedDiscordRoleSet(interaction.member?.roles)) {
+    return ephemeralResponse(
+      'Your Discord account is currently restricted from using event carpools.',
+    );
+  }
+  const configuredGuildId = env.DISCORD_GUILD_ID?.trim();
+  if (
+    configuredGuildId &&
+    (!interaction.guild_id || interaction.guild_id !== configuredGuildId)
+  ) {
+    return ephemeralResponse(
+      'Event carpools can only be updated in the PPC server.',
+    );
+  }
   const actorDiscordId = readActorDiscordId(interaction);
   if (!actorDiscordId)
     return ephemeralResponse('I could not identify your Discord account.');
@@ -211,12 +261,23 @@ async function submitEventCarpoolCreateModal(
   actorDiscordId: string,
 ) {
   const interactionId = interaction.id;
-  const guildId =
-    interaction.guild_id ?? getRequiredEnv(env, 'DISCORD_GUILD_ID');
+  const configuredGuildId = getRequiredEnv(env, 'DISCORD_GUILD_ID');
+  if (interaction.guild_id !== configuredGuildId) {
+    return ephemeralResponse(
+      'Event carpools can only be created inside the PPC Discord server.',
+    );
+  }
+  const guildId = configuredGuildId;
   if (!interactionId || !SNOWFLAKE_PATTERN.test(interactionId)) {
     return ephemeralResponse('I could not identify this Discord interaction.');
   }
   const values = readModalValues(interaction);
+  const rawTitle = (values.get(EVENT_CARPOOL_TITLE_INPUT) ?? '').trim();
+  if (rawTitle.replace(/\s+/g, ' ').toLowerCase() === 'start here') {
+    return ephemeralResponse(
+      'Choose a descriptive trip title instead of "Start here".',
+    );
+  }
   const input = {
     actorDiscordId,
     departsAtLocal: values.get(EVENT_CARPOOL_DEPARTS_AT_INPUT) ?? '',
@@ -224,7 +285,7 @@ async function submitEventCarpoolCreateModal(
     interactionId,
     meetingPoint: values.get(EVENT_CARPOOL_MEETING_POINT_INPUT) ?? '',
     returnsAtLocal: values.get(EVENT_CARPOOL_RETURNS_AT_INPUT) ?? '',
-    title: values.get(EVENT_CARPOOL_TITLE_INPUT) ?? '',
+    title: rawTitle,
   };
   const forum = await findEventCarpoolForum(env, guildId);
   if (!forum) {
@@ -297,6 +358,7 @@ async function syncEventCarpoolProjection(
 async function syncEventCarpoolProjectionAndPersist(
   env: Env,
   event: EventCarpoolProjection,
+  allowRepair = true,
 ) {
   try {
     await syncEventCarpoolProjection(env, event);
@@ -309,7 +371,39 @@ async function syncEventCarpoolProjectionAndPersist(
     ).catch(() => undefined);
     throw error;
   }
-  await persistEventCarpoolProjectionSyncResult(env, event, true, null);
+  let persisted: unknown;
+  try {
+    persisted = await persistEventCarpoolProjectionSyncResult(
+      env,
+      event,
+      true,
+      null,
+    );
+  } catch (error) {
+    // If the carpool expired and was deleted while our projection patch was in flight,
+    // remove the stale thread/message so deleted signup data does not remain public.
+    if (
+      error instanceof AppError &&
+      error.status === 502 &&
+      isRecord(error.details) &&
+      error.details.status === 404 &&
+      event.threadId
+    ) {
+      await discordApiRequest(env, `/channels/${event.threadId}`, {
+        method: 'DELETE',
+      }).catch(() => undefined);
+      return;
+    }
+    throw error;
+  }
+  if (allowRepair && isRecord(persisted) && isRecord(persisted.eventCarpool)) {
+    const latest = requireEventCarpoolProjection({
+      eventCarpool: persisted.eventCarpool,
+    });
+    if (latest.syncRevision > event.syncRevision) {
+      await syncEventCarpoolProjectionAndPersist(env, latest, false);
+    }
+  }
 }
 
 async function persistEventCarpoolProjectionSyncResult(
@@ -318,7 +412,7 @@ async function persistEventCarpoolProjectionSyncResult(
   success: boolean,
   error: string | null,
 ) {
-  await requestWebsiteApi(
+  return requestWebsiteApi(
     env,
     `/event-carpools/${encodeURIComponent(event.id)}/projection-sync-result-by-discord`,
     {
@@ -426,6 +520,19 @@ function requireEventCarpoolProjection(value: unknown): EventCarpoolProjection {
     typeof event.id !== 'string' ||
     !UUID_PATTERN.test(event.id) ||
     typeof event.organizerDiscordId !== 'string' ||
+    !SNOWFLAKE_PATTERN.test(event.organizerDiscordId) ||
+    (event.forumChannelId !== undefined &&
+      event.forumChannelId !== null &&
+      (typeof event.forumChannelId !== 'string' ||
+        !SNOWFLAKE_PATTERN.test(event.forumChannelId))) ||
+    (event.threadId !== undefined &&
+      event.threadId !== null &&
+      (typeof event.threadId !== 'string' ||
+        !SNOWFLAKE_PATTERN.test(event.threadId))) ||
+    (event.rootMessageId !== undefined &&
+      event.rootMessageId !== null &&
+      (typeof event.rootMessageId !== 'string' ||
+        !SNOWFLAKE_PATTERN.test(event.rootMessageId))) ||
     typeof event.title !== 'string' ||
     typeof event.destination !== 'string' ||
     typeof event.meetingPoint !== 'string' ||
@@ -485,12 +592,23 @@ async function ensureEventCarpoolStartPost(
   guildId: string,
   forum: DiscordForumChannel,
 ) {
+  const botUserId = env.DISCORD_APPLICATION_ID?.trim();
   const active = await discordApiRequest<{
-    threads?: Array<{ id?: string; name?: string; parent_id?: string }>;
+    threads?: Array<{
+      id?: string;
+      name?: string;
+      owner_id?: string;
+      parent_id?: string;
+    }>;
   }>(env, `/guilds/${guildId}/threads/active`);
   if (
     active.threads?.some(
-      (thread) => thread.parent_id === forum.id && thread.name === 'Start here',
+      (thread) =>
+        thread.parent_id === forum.id &&
+        thread.name === 'Start here' &&
+        (!botUserId ||
+          thread.owner_id === botUserId ||
+          thread.owner_id === undefined),
     )
   )
     return;
@@ -695,6 +813,9 @@ function readActorDiscordId(interaction: {
 
 function isEventCarpoolStaff(interaction: { member?: { roles?: string[] } }) {
   const roles = interaction.member?.roles ?? [];
+  if (isQuarantinedDiscordRoleSet(roles)) {
+    return false;
+  }
   return (
     roles.includes(DISCORD_ROLE_IDS.executive) ||
     roles.includes(DISCORD_ROLE_IDS.admin)

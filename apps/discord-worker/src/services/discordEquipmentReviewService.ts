@@ -1,4 +1,5 @@
 import { InteractionResponseType } from 'discord-interactions';
+import { isQuarantinedDiscordRoleSet } from '../commands/admin/permissions';
 import type {
   ComponentInteraction,
   DiscordInteractionResponse,
@@ -6,6 +7,7 @@ import type {
   ModalSubmitInteraction,
 } from '../discord/types';
 import { ephemeralResponse } from '../discord/responses';
+import { getOptionalEnv } from '../utils/env';
 import { createLogger } from '../utils/logger';
 import { requestWebsiteApi } from './websiteApiService';
 
@@ -24,6 +26,12 @@ export function isEquipmentReviewModalCustomId(customId: string) {
 export function createEquipmentReviewModal(
   interaction: ComponentInteraction,
 ): DiscordInteractionResponse {
+  if (isQuarantinedDiscordRoleSet(interaction.member?.roles)) {
+    return ephemeralResponse(
+      'Your Discord account is currently restricted from reviewing equipment requests.',
+    );
+  }
+
   const review = readReview(interaction.data.custom_id, 'equipment_loan:');
   if (!review)
     return ephemeralResponse('I could not identify this equipment request.');
@@ -60,6 +68,21 @@ export async function handleEquipmentReviewModalSubmit(
     return ephemeralResponse(
       'I could not identify your Discord account or equipment request.',
     );
+
+  const configuredGuildId = getOptionalEnv(env, 'DISCORD_GUILD_ID');
+  if (
+    configuredGuildId &&
+    interaction.guild_id &&
+    interaction.guild_id !== configuredGuildId
+  ) {
+    return ephemeralResponse('This equipment review modal is not valid here.');
+  }
+
+  if (isQuarantinedDiscordRoleSet(interaction.member?.roles)) {
+    return ephemeralResponse(
+      'Your Discord account is currently restricted from reviewing equipment requests.',
+    );
+  }
   const values = readModalValues(interaction);
   try {
     const result = await requestWebsiteApi(

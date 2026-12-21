@@ -151,6 +151,10 @@ function formatBreakdown(items: Array<[string, number, number]>) {
   );
 }
 
+function escapeDiscordText(value: string) {
+  return value.replace(/[\\*_~`>|[\]()#@]/g, '\\$&');
+}
+
 function formatRankList(items: DarkroomStatsRank[]) {
   if (items.length === 0) {
     return 'No rolls logged yet.';
@@ -161,7 +165,7 @@ function formatRankList(items: DarkroomStatsRank[]) {
       .slice(0, 5)
       .map(
         (item, index) =>
-          `${index + 1}. **${truncate(item.name, 80)}** - ${formatNumber(item.rolls)} roll${item.rolls === 1 ? '' : 's'}`,
+          `${index + 1}. **${escapeDiscordText(truncate(item.name, 80))}** - ${formatNumber(item.rolls)} roll${item.rolls === 1 ? '' : 's'}`,
       )
       .join('\n'),
     MAX_FIELD_VALUE_LENGTH,
@@ -178,7 +182,7 @@ function formatRecentLogs(logs: DarkroomStatsRecentLog[]) {
       .slice(0, 5)
       .map((log) => {
         const countLabel = `${formatNumber(log.rollCount)} roll${log.rollCount === 1 ? '' : 's'}`;
-        return `**${truncate(log.userName, 64)}** developed ${countLabel} of ${truncate(log.filmStockName, 80)} (${log.format}, ${log.process}) on ${formatPlainDate(log.createdAt)}`;
+        return `**${escapeDiscordText(truncate(log.userName, 64))}** developed ${countLabel} of ${escapeDiscordText(truncate(log.filmStockName, 80))} (${escapeDiscordText(log.format)}, ${escapeDiscordText(log.process)}) on ${formatPlainDate(log.createdAt)}`;
       })
       .join('\n'),
     MAX_FIELD_VALUE_LENGTH,

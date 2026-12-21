@@ -175,6 +175,24 @@ export function handleStudioReviewButton(
     return ephemeralResponse('I could not identify that studio request.');
   }
 
+  if (
+    !interaction.channel_id ||
+    interaction.channel_id !== STUDIO_PENDING_REVIEW_CHANNEL_ID
+  ) {
+    return ephemeralResponse(
+      'Studio reviews can only be submitted from the studio review channel.',
+    );
+  }
+
+  if (
+    !interaction.guild_id ||
+    interaction.member?.roles?.includes('1515784633374212247')
+  ) {
+    return ephemeralResponse(
+      'Your Discord account is currently restricted from reviewing studio requests.',
+    );
+  }
+
   return {
     data: createStudioReviewModalPayload(review.action, review.requestId),
     type: InteractionResponseType.MODAL,
@@ -457,6 +475,33 @@ async function submitStudioReviewModal(
   env: Env,
   review: { action: 'approve' | 'reject'; requestId: string },
 ): Promise<DiscordInteractionResponse> {
+  const configuredGuildId = env.DISCORD_GUILD_ID?.trim();
+  if (
+    configuredGuildId &&
+    interaction.guild_id &&
+    interaction.guild_id !== configuredGuildId
+  ) {
+    return ephemeralResponse('This studio review is not valid here.');
+  }
+
+  if (
+    !interaction.channel_id ||
+    interaction.channel_id !== STUDIO_PENDING_REVIEW_CHANNEL_ID
+  ) {
+    return ephemeralResponse(
+      'Studio reviews can only be submitted from the studio review channel.',
+    );
+  }
+
+  if (
+    !interaction.guild_id ||
+    interaction.member?.roles?.includes('1515784633374212247')
+  ) {
+    return ephemeralResponse(
+      'Your Discord account is currently restricted from reviewing studio requests.',
+    );
+  }
+
   const discordId = interaction.member?.user?.id ?? interaction.user?.id;
   if (!discordId) {
     return ephemeralResponse('I could not identify your Discord account.');
@@ -506,7 +551,8 @@ export async function syncStudioScheduleChannel(
   let threadAllowsMissingOwner = false;
 
   await assertStudioScheduleSyncEventCurrent(env, event, {
-    allowArchived: event.deleteChannel === true,
+    allowArchived:
+      event.deleteChannel === true || !isActiveStudioChannel(event),
   });
 
   if (event.channelId) {
@@ -566,6 +612,10 @@ export async function syncStudioScheduleChannel(
   }
 
   if (!isActiveStudioChannel(syncEvent)) {
+    const channelId = thread?.id ?? legacyChannelId;
+    if (channelId) {
+      await deleteDiscordManagedChannel(env, channelId);
+    }
     return {
       channelId: null,
       messageId: null,
@@ -635,7 +685,7 @@ async function reconcileStudioScheduleThreadMembers(
   event: StudioScheduleSyncInternalEvent,
 ) {
   const activeDiscordIds = unique([
-    event.requester.discordId,
+    ...(event.requester.discordId ? [event.requester.discordId] : []),
     ...(event.managerDiscordIds ?? []),
   ]);
   const activeDiscordIdSet = new Set(activeDiscordIds);

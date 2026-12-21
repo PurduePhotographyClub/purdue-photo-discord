@@ -9,7 +9,7 @@ const TIMESTAMP_HEADER = 'x-pccbot-timestamp';
 const NONCE_HEADER = 'x-pccbot-nonce';
 const SIGNATURE_PREFIX = 'sha256=';
 const MAX_CLOCK_SKEW_MS = 60_000;
-const NONCE_TTL_SECONDS = 120;
+const NONCE_TTL_SECONDS = 150;
 const MAX_NONCE_LENGTH = 128;
 const LOCAL_NONCE_FALLBACK_ENVIRONMENTS = new Set([
   'dev',

@@ -77,17 +77,23 @@ export async function findManagedPrivateThread(
   spec: ManagedPrivateThreadSpec,
 ) {
   const guildId = getRequiredEnv(env, 'DISCORD_GUILD_ID');
+  const applicationId = getRequiredEnv(env, 'DISCORD_APPLICATION_ID');
   const active = await discordApiRequest<DiscordThreadCollection>(
     env,
     `/guilds/${guildId}/threads/active`,
   );
-  const activeMatch = selectManagedPrivateThread(active.threads, spec);
+  const activeMatch = selectManagedPrivateThread(
+    active.threads,
+    spec,
+    guildId,
+    applicationId,
+  );
   if (activeMatch) {
     assertManagedPrivateThread(env, activeMatch, spec);
     return activeMatch;
   }
 
-  return findArchivedManagedPrivateThread(env, spec);
+  return findArchivedManagedPrivateThread(env, spec, guildId, applicationId);
 }
 
 export async function getDiscordManagedChannel(env: Env, channelId: string) {
@@ -141,8 +147,13 @@ export async function prepareManagedPrivateThread(
   options: { allowMissingOwner?: boolean } = {},
 ) {
   assertManagedPrivateThread(env, thread, spec, options);
+  const latestThread = await getDiscordManagedChannel(env, thread.id);
+  if (!latestThread) {
+    throw new BadRequestError('Discord private thread no longer exists.');
+  }
+  assertManagedPrivateThread(env, latestThread, spec, options);
   const name = buildManagedPrivateThreadName(displayName, spec);
-  await discordApiRequest(env, `/channels/${thread.id}`, {
+  await discordApiRequest(env, `/channels/${latestThread.id}`, {
     body: JSON.stringify({
       archived: false,
       auto_archive_duration: PRIVATE_THREAD_AUTO_ARCHIVE_DURATION,
@@ -153,10 +164,10 @@ export async function prepareManagedPrivateThread(
   });
 
   return {
-    ...thread,
+    ...latestThread,
     name,
     thread_metadata: {
-      ...thread.thread_metadata,
+      ...latestThread.thread_metadata,
       archived: false,
     },
   };
@@ -211,9 +222,16 @@ export function isDiscordPrivateThread(channel: DiscordManagedChannel) {
 function selectManagedPrivateThread(
   threads: DiscordManagedChannel[] | undefined,
   spec: ManagedPrivateThreadSpec,
+  guildId: string,
+  applicationId: string,
 ) {
   const matches = (threads ?? []).filter(
-    (thread) => readManagedPrivateThreadRevision(thread.name, spec) !== null,
+    (thread) =>
+      thread.parent_id === spec.parentChannelId &&
+      thread.type === DISCORD_PRIVATE_THREAD_TYPE &&
+      (thread.guild_id === undefined || thread.guild_id === guildId) &&
+      (thread.owner_id === applicationId || thread.owner_id === undefined) &&
+      readManagedPrivateThreadRevision(thread.name, spec) !== null,
   );
   if (matches.length > 1) {
     throw new BadRequestError(
@@ -226,6 +244,8 @@ function selectManagedPrivateThread(
 async function findArchivedManagedPrivateThread(
   env: Env,
   spec: ManagedPrivateThreadSpec,
+  guildId: string,
+  applicationId: string,
 ) {
   let before: string | undefined;
 
@@ -237,7 +257,12 @@ async function findArchivedManagedPrivateThread(
       env,
       `/channels/${spec.parentChannelId}/threads/archived/private${query}`,
     );
-    const archivedMatch = selectManagedPrivateThread(archived.threads, spec);
+    const archivedMatch = selectManagedPrivateThread(
+      archived.threads,
+      spec,
+      guildId,
+      applicationId,
+    );
     if (archivedMatch) {
       assertManagedPrivateThread(env, archivedMatch, spec);
       return archivedMatch;

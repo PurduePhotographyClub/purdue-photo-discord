@@ -534,6 +534,7 @@ function parseDarkroomStatsEvent(
   const format120 = readNonNegativeInteger(payload, 'format120');
   const updatedAt = readString(payload, 'updatedAt');
   const messageId = readNullableString(payload, 'messageId');
+  assertOptionalDiscordSnowflake(messageId, 'Darkroom stats messageId');
 
   if (
     totalRolls === null ||
@@ -598,6 +599,8 @@ function parseDarkroomScheduleEvent(
   );
   const channelId = readNullableString(payload, 'channelId');
   const messageId = readNullableString(payload, 'messageId');
+  assertOptionalDiscordSnowflake(channelId, 'Film request channelId');
+  assertOptionalDiscordSnowflake(messageId, 'Film request messageId');
   const notificationAction = readString(payload, 'notificationAction');
   const deleteChannel = readBoolean(payload, 'deleteChannel');
   const updateChannel = readBoolean(payload, 'updateChannel');
@@ -696,6 +699,8 @@ function parseDarkroomWeeklyJoinMessageEvent(
   const truncated = readBoolean(payload, 'truncated');
   const channelId = readNullableString(payload, 'channelId');
   const messageId = readNullableString(payload, 'messageId');
+  assertOptionalDiscordSnowflake(channelId, 'Film request channelId');
+  assertOptionalDiscordSnowflake(messageId, 'Film request messageId');
   const allowCreate = readBoolean(payload, 'allowCreate');
   const projectionHash = readString(payload, 'projectionHash');
   const projectionRevision =
@@ -778,6 +783,8 @@ function parseStudioScheduleEvent(
   );
   const channelId = readNullableString(payload, 'channelId');
   const messageId = readNullableString(payload, 'messageId');
+  assertOptionalDiscordSnowflake(channelId, 'Film request channelId');
+  assertOptionalDiscordSnowflake(messageId, 'Film request messageId');
   const adminNote = readNullableString(payload, 'adminNote');
   const removeDiscordId = readNullableString(payload, 'removeDiscordId');
   const removeManagerDiscordIds = readRemovedManagerDiscordIds(
@@ -845,6 +852,8 @@ function parseStudioScheduleMessageEvent(
 ): StudioScheduleMessageInternalEvent {
   const channelId = readNullableString(payload, 'channelId');
   const messageId = readNullableString(payload, 'messageId');
+  assertOptionalDiscordSnowflake(channelId, 'Film request channelId');
+  assertOptionalDiscordSnowflake(messageId, 'Film request messageId');
   assertOptionalDiscordSnowflake(
     channelId,
     'Studio schedule message channelId',
@@ -870,6 +879,8 @@ function parseStudioPendingReviewEvent(
   const status = readString(payload, 'status');
   const channelId = readNullableString(payload, 'channelId');
   const messageId = readNullableString(payload, 'messageId');
+  assertOptionalDiscordSnowflake(channelId, 'Film request channelId');
+  assertOptionalDiscordSnowflake(messageId, 'Film request messageId');
   const memberNote = readNullableString(payload, 'memberNote');
   const adminNote = readNullableString(payload, 'adminNote');
   const needsStudioManager = readBoolean(payload, 'needsStudioManager');
@@ -930,6 +941,8 @@ function parseFilmRequestReviewEvent(
   const rollsRequested = readInteger(payload, 'rollsRequested');
   const channelId = readNullableString(payload, 'channelId');
   const messageId = readNullableString(payload, 'messageId');
+  assertOptionalDiscordSnowflake(channelId, 'Film request channelId');
+  assertOptionalDiscordSnowflake(messageId, 'Film request messageId');
   const reason = readNullableString(payload, 'reason');
   const adminNote = readNullableString(payload, 'adminNote');
   const requester = readFilmRequestRequester(payload);
@@ -977,6 +990,8 @@ function parseEquipmentLoanSyncEvent(
   const isPpcOwned = readBoolean(payload, 'isPpcOwned');
   const channelId = readNullableString(payload, 'channelId');
   const messageId = readNullableString(payload, 'messageId');
+  assertOptionalDiscordSnowflake(channelId, 'Film request channelId');
+  assertOptionalDiscordSnowflake(messageId, 'Film request messageId');
   const notes = readNullableString(payload, 'notes');
   const reminderKey = readString(payload, 'reminderKey');
   const reminderKind = readNullableString(payload, 'reminderKind');
@@ -1379,21 +1394,24 @@ function readStudioScheduleRequester(
     throw new BadRequestError('Studio schedule requester must be an object.');
   }
 
-  const discordId = readString(requester, 'discordId');
+  const discordId = readNullableString(requester, 'discordId');
   const name = readString(requester, 'name');
   const userId = readString(requester, 'userId');
 
-  if (!discordId || !name || !userId) {
+  if (!name || !userId) {
     throw new BadRequestError(
-      'Studio schedule requester needs discordId, name, and userId.',
+      'Studio schedule requester needs name and userId.',
     );
   }
-  assertDiscordSnowflake(discordId, 'Studio schedule requester discordId');
+  assertOptionalDiscordSnowflake(
+    discordId,
+    'Studio schedule requester discordId',
+  );
 
   return {
-    discordId,
     name,
     userId,
+    ...(discordId !== undefined ? { discordId } : {}),
   };
 }
 
@@ -1433,21 +1451,22 @@ function readEquipmentLoanParty(
     throw new BadRequestError(`Equipment loan ${field} must be an object.`);
   }
 
-  const discordId = readString(party, 'discordId');
+  const discordId = readNullableString(party, 'discordId');
   const name = readString(party, 'name');
   const userId = readString(party, 'userId');
 
-  if (!discordId || !name || !userId) {
-    throw new BadRequestError(
-      `Equipment loan ${field} needs discordId, name, and userId.`,
-    );
+  if (!name || !userId) {
+    throw new BadRequestError(`Equipment loan ${field} needs name and userId.`);
   }
-  assertDiscordSnowflake(discordId, `Equipment loan ${field} discordId`);
+  assertOptionalDiscordSnowflake(
+    discordId,
+    `Equipment loan ${field} discordId`,
+  );
 
   return {
-    discordId,
     name,
     userId,
+    ...(discordId !== undefined ? { discordId } : {}),
   };
 }
 
@@ -1506,6 +1525,7 @@ function readFilmRequestRequester(
   if (!name || !userId) {
     throw new BadRequestError('Film request requester needs name and userId.');
   }
+  assertOptionalDiscordSnowflake(discordId, 'Film request requester discordId');
 
   return {
     name,
@@ -1692,6 +1712,14 @@ function parseMessageEvent(
     throw new BadRequestError('channelId is required when editing a message.');
   }
 
+  if (channelId) {
+    assertDiscordSnowflake(channelId, 'Discord channel ID');
+  }
+
+  if (messageId) {
+    assertDiscordSnowflake(messageId, 'Discord message ID');
+  }
+
   if (nonce && nonce.length > 25) {
     throw new BadRequestError('Discord message nonce is too long.');
   }
@@ -1733,6 +1761,19 @@ function parseGatewayEvent(
   const messageId = readString(payload, 'messageId');
   const userId = readString(payload, 'userId');
   const gatewayIp = readString(payload, 'gatewayIp');
+
+  if (guildId) {
+    assertDiscordSnowflake(guildId, 'Discord guild ID');
+  }
+  if (channelId) {
+    assertDiscordSnowflake(channelId, 'Discord channel ID');
+  }
+  if (messageId) {
+    assertDiscordSnowflake(messageId, 'Discord message ID');
+  }
+  if (userId) {
+    assertDiscordSnowflake(userId, 'Discord user ID');
+  }
 
   return {
     eventType,

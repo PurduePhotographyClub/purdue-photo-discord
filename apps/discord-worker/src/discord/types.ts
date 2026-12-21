@@ -26,6 +26,7 @@ export interface Env {
   WIKI_URL?: string | undefined;
   ENVIRONMENT?: string | undefined;
   GATEWAY_SERVICE?: GatewayServiceBinding | undefined;
+  DISCORD_WORKER_INTERNAL_TOKEN?: string | undefined;
   INTERNAL_TOKEN?: string | undefined;
   WORKER_SECRET?: string | undefined;
   DISCORD_DEFAULT_CHANNEL_ID?: string | undefined;

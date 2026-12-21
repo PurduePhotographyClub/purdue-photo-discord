@@ -436,10 +436,10 @@ test('workflow deploys the verified Gateway artifact only for main deployment ev
       `${action} must use an immutable SHA`,
     );
   }
-  assert.ok(
-    ci.indexOf('Upload gateway deploy artifact') < ci.indexOf('React Doctor'),
-    'React Doctor must run after the immutable release artifact is uploaded',
-  );
+  assert.doesNotMatch(ci, /react-doctor/u);
+  assert.doesNotMatch(ci, /npx --yes wrangler/u);
+  assert.match(ci, /sha256sum -c dist\.sha256/u);
+  assert.match(ci, /\.\.\/\.\.\/node_modules\/\.bin\/wrangler deploy/u);
 });
 
 test('systemd and SSH templates keep runtime secrets and privileges constrained', async () => {

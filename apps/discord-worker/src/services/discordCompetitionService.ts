@@ -33,6 +33,7 @@ interface DiscordChannel {
   id: string;
   message?: { id?: string };
   name?: string;
+  owner_id?: string;
   parent_id?: string | null;
   permission_overwrites?: DiscordPermissionOverwrite[];
   thread_metadata?: { archived?: boolean; locked?: boolean };
@@ -79,6 +80,38 @@ export async function deleteDiscordCompetition(
   env: Env,
   forumChannelId: string,
 ) {
+  if (!/^\d{17,20}$/u.test(forumChannelId)) {
+    throw new Error(
+      'Competition forum channel ID must be a valid Discord snowflake.',
+    );
+  }
+
+  const guildId = getRequiredEnv(env, 'DISCORD_GUILD_ID');
+  let channel: DiscordChannel;
+  try {
+    channel = await competitionDiscordRequest<DiscordChannel>(
+      env,
+      `/channels/${forumChannelId}`,
+    );
+  } catch (error) {
+    if (error instanceof DiscordApiError && error.status === 404) {
+      return;
+    }
+    throw error;
+  }
+
+  const isOwnedCompetitionForum =
+    channel.type === FORUM_CHANNEL_TYPE &&
+    channel.guild_id === guildId &&
+    Boolean(channel.topic?.startsWith('pcc-competition:')) &&
+    (channel.parent_id === DISCORD_CHANNEL_IDS.competitionActiveCategory ||
+      channel.parent_id === DISCORD_CHANNEL_IDS.competitionArchiveCategory);
+  if (!isOwnedCompetitionForum) {
+    throw new Error(
+      'Refusing to delete a Discord channel that is not a managed competition forum.',
+    );
+  }
+
   try {
     await competitionDiscordRequest(env, `/channels/${forumChannelId}`, {
       method: 'DELETE',
@@ -1024,6 +1057,7 @@ async function findCompetitionStatusPost(
   guildId: string,
   forumChannelId: string,
 ) {
+  const botUserId = env.DISCORD_APPLICATION_ID?.trim();
   const active = await competitionDiscordRequest<DiscordThreadList>(
     env,
     `/guilds/${guildId}/threads/active`,
@@ -1038,7 +1072,10 @@ async function findCompetitionStatusPost(
   ].filter(
     (thread) =>
       thread.parent_id === forumChannelId &&
-      thread.name === 'Competition status',
+      thread.name === 'Competition status' &&
+      (!botUserId ||
+        thread.owner_id === botUserId ||
+        thread.owner_id === undefined),
   );
   if (matches.length > 1)
     throw new Error('Multiple competition status posts were found.');
